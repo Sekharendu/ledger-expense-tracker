@@ -68,8 +68,8 @@ test('a past month windows its last days', () => {
 test('ticks are round and cover the largest value', () => {
   assert.deepEqual(ticks(1914457), [0, 5000, 10000, 15000, 20000]);
   assert.deepEqual(ticks(249900), [0, 1000, 2000, 3000]);
-  assert.equal(tickLabel(2500), '₹ 2.5k');
-  assert.equal(tickLabel(500), '₹ 500');
+  assert.equal(tickLabel(2500), '₹2.5k');
+  assert.equal(tickLabel(500), '₹500');
   assert.equal(ordinal(27), '27th');
   assert.equal(ordinal(22), '22nd');
   assert.equal(ordinal(11), '11th');

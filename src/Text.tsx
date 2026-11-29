@@ -2,8 +2,8 @@ import React, { createContext, useContext, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text as NativeText, type TextProps, type TextStyle } from 'react-native';
 import { font } from './theme';
 
-/** A run of digits with its sign, currency (and the space after it), separators and percent: −₹ 1,234.50, −12.5%, 27, 10:30. */
-export const NUMBER_RUN = /((?:[−+-]?₹ ?|[−+-])?\d[\d,.:]*%?)/;
+/** A run of digits with its sign, currency, separators and percent: −₹1,234.50, −12.5%, 27, 10:30. */
+export const NUMBER_RUN = /((?:[−+-]?₹|[−+-])?\d[\d,.:]*%?)/;
 
 const weights: Record<string, '300' | '400' | '500' | '700'> = { [font.light]: '300', [font.regular]: '400', [font.medium]: '500', [font.bold]: '700' };
 

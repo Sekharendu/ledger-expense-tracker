@@ -97,4 +97,4 @@ export function ticks(maxPaise: number) {
   return Array.from({ length: Math.max(1, Math.ceil(top / step - 1e-9)) + 1 }, (_, i) => i * step);
 }
 
-export const tickLabel = (rupees: number) => rupees >= 1000 ? `₹ ${Number((rupees / 1000).toFixed(1))}k` : `₹ ${rupees}`;
+export const tickLabel = (rupees: number) => rupees >= 1000 ? `₹${Number((rupees / 1000).toFixed(1))}k` : `₹${rupees}`;
