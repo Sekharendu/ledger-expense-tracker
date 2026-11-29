@@ -10,7 +10,7 @@ export default function DeleteAccountPage() {
   const account = useAccount();
   return <ScrollView contentContainerStyle={s.page}><View style={s.content}>
     <Text accessibilityRole="header" style={s.heading}>Delete your Ledger account</Text>
-    <Text style={s.body}>You can delete your account without the Android app. Sign in with the Google account you use for Ledger, then return to this page or open Settings → Delete Ledger account.</Text>
+    <Text style={s.body}>You can delete your account here without the app. Sign in with the Google account you use for Ledger, then delete it below.</Text>
     <Text style={s.body}>Deletion removes your Ledger account, expense records, mailbox connection and scan history. Connected Gmail access is revoked first. It does not delete your Google account or your original emails.</Text>
     {account.session ? <><Text style={s.body}>{account.session.user.email}</Text><AccountDeletion /></> : <AccountSignIn />}
     <Link href="/" style={s.link}>Return to Ledger</Link>
