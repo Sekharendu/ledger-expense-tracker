@@ -22,13 +22,13 @@ export function GmailConnection({ onImport, disabled, Button, styles: s }: Props
     {gmail.waiting && <Text accessibilityLiveRegion="polite" style={s.intro}>Waiting for Google sign-in. Finish in the browser, then return here.</Text>}
     {gmail.connection.connected && <>
       <Text style={s.intro}>{gmail.connection.watchConnected ? `New-mail notifications trigger automatic checks. Delivery may be delayed; recovery checks run ${schedule}.` : `Automatic checks run ${schedule}. New-mail notifications are not connected yet.`}</Text>
-      <Button label={gmail.busy ? 'Checking invoices…' : 'Check now'} onPress={() => { void gmail.sync(); }} disabled={disabled || gmail.busy} />
-      {gmail.hasMore && <Button label="Continue checking older invoices" onPress={() => { void gmail.sync(); }} secondary disabled={disabled || gmail.busy} />}
+      <Button label={gmail.progress !== null ? 'Checking invoices…' : gmail.hasMore ? 'Continue checking' : 'Check now'} onPress={() => { void gmail.sync(); }} disabled={disabled || gmail.busy} />
+      {gmail.progress !== null && <Text accessibilityLiveRegion="polite" style={s.muted}>{gmail.progress === 0 ? 'Reading billing emails from the last 90 days…' : `${gmail.progress} emails read so far. Keep the app open until this finishes.`}</Text>}
       <Text style={s.caption}>Clear full-payment evidence and a document date let Ledger mark an expense paid automatically. Other imports need review. Text PDFs are supported; scanned images and currency conversion are not.</Text>
       {!!gmail.connection.lastSync && <Text style={s.muted}>Last scan: {new Date(gmail.connection.lastSync).toLocaleString('en-IN')}</Text>}
     </>}
     {!!gmail.error && <Text accessibilityRole="alert" style={s.error}>{gmail.error}</Text>}
-    {gmail.report && <View accessibilityLiveRegion="polite">
+    {gmail.report && gmail.progress === null && <View accessibilityLiveRegion="polite">
       <Text style={s.intro}>{gmail.report.scanned} emails scanned · {gmail.report.added} records added · {gmail.report.duplicates} duplicates skipped{gmail.report.refreshed ? ` · ${gmail.report.refreshed} records updated` : ''}.</Text>
       {gmail.report.skipped.length > 0 && <>
         <Text style={s.muted}>{gmail.report.skipped.length} items need attention or could not be imported:</Text>
