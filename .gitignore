@@ -47,3 +47,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# design working files
+.taste-skill/

@@ -1,27 +1,38 @@
-import React, { useState } from 'react';
-import { Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
+import { numeralStyle, Text } from './Text';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { categories, Expense, mergeExpenses, parseAmount, sampleExpenses, summarize, toCsv, validDate } from './expenses';
-import { colors as c, type } from './theme';
+import { colors as c, font, type } from './theme';
 import { Icon, IconName } from './Icon';
 import { GmailConnection } from './email/GmailConnection';
 import { useAccount } from './auth/AccountProvider';
 import { AccountSignIn } from './auth/AccountSignIn';
 import { useCloudExpenses } from './auth/useCloudExpenses';
 import { AccountDeletion } from './auth/AccountDeletion';
+import { daily, monthLong, monthShort, ordinal, overview, shiftMonth as shiftMonthKey, shortDate, weekday, type Range } from './overview';
+import { SpendChart } from './SpendChart';
 
-const money = (amount: number) => `${amount < 0 ? '−' : ''}₹${(Math.abs(amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// A non-breaking space after ₹, so the symbol never wraps away from its number.
+const money = (amount: number) => `${amount < 0 ? '−' : ''}₹ ${(Math.abs(amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const percent = (fraction: number, digits = 1) => `${fraction > 0 ? '+' : fraction < 0 ? '−' : ''}${Math.abs(fraction * 100).toFixed(digits)}%`;
 // Android draws the caret in selectionColor unless cursorColor is set; the pale highlight colour made it invisible.
-const inputColors = { cursorColor: c.primary, selectionColor: Platform.OS === 'android' ? c.primaryContainer : c.primary } as const;
+const inputColors = { cursorColor: c.primary, selectionColor: c.primaryContainer } as const;
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 type Tab = 'Overview' | 'Inbox' | 'Upcoming' | 'Settings';
 const destinations: { label: Tab; icon: IconName }[] = [
   { label: 'Overview', icon: 'overview' }, { label: 'Inbox', icon: 'inbox' },
   { label: 'Upcoming', icon: 'clock' }, { label: 'Settings', icon: 'settings' },
 ];
+const DOCK_HEIGHT = 64, DOCK_INSET = 12;
 function ActionButton({ label, onPress, secondary = false, destructive = false, disabled }: { label: string; onPress: () => void; secondary?: boolean; destructive?: boolean; disabled: boolean }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [s.button, secondary && s.secondary, destructive && s.destructive, pressed && (secondary ? s.rowPressed : s.addPressed), disabled && s.disabled]}><Text style={[s.buttonText, secondary && s.secondaryText, destructive && s.destructiveText]}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [s.button, secondary && s.secondary, destructive && s.destructive, pressed && (secondary ? s.rowPressed : s.buttonPressed), disabled && s.disabled]}><Text style={[s.buttonText, secondary && s.secondaryText, destructive && s.destructiveText]}>{label}</Text></Pressable>;
+}
+function Pill({ item }: { item: Expense }) {
+  const [label, tone] = item.status === 'review' ? ['Needs review', s.pillWarning] : item.status === 'unpaid' ? ['Unpaid', s.pillUnpaid] : item.kind === 'refund' ? ['Refund', s.pillNeutral] : ['Paid', s.pillNeutral];
+  const ink = item.status === 'review' ? s.onPillWarning : item.status === 'unpaid' ? s.onPillUnpaid : s.onPillNeutral;
+  return <View style={[s.pill, tone]}><Text style={[s.pillText, ink]}>{label}</Text></View>;
 }
 
 export default function App() {
@@ -42,7 +53,6 @@ function LedgerDashboard() {
   const { width, fontScale } = useWindowDimensions();
   const expanded = width >= 760;
   const stacked = width / fontScale < 350;
-  const [navHeight, setNavHeight] = useState(84);
   const { items, loaded, storageError, busy, commit, refresh } = useCloudExpenses();
   const [filter, setFilter] = useState<'All' | 'Review'>('All');
   const [editing, setEditing] = useState<Expense | null>(null);
@@ -56,12 +66,36 @@ function LedgerDashboard() {
   const [formError, setFormError] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [month, setMonth] = useState(today().slice(0, 7));
+  const [range, setRange] = useState<Range>('month');
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   const stats = summarize(items, month);
-  const monthName = new Date(`${month}-01T12:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const view = overview(items, month, today());
+  const thisMonth = monthLong(month);
+  const lastMonth = monthLong(view.previous);
+  const monthName = `${thisMonth} ${month.slice(0, 4)}`;
   const review = items.filter(item => item.status === 'review');
   const upcoming = items.filter(item => item.status === 'unpaid').sort((a, b) => a.date.localeCompare(b.date));
   const recent = [...items].sort((a, b) => b.date.localeCompare(a.date));
+  const sameDay = view.running ? ` by the ${ordinal(view.cutoff)}` : '';
+  const changeLine = view.change === null
+    ? (view.total > 0 ? `Nothing recorded in ${lastMonth} to compare` : '')
+    : Math.abs(view.change) < 0.0005 ? `Same as ${lastMonth}${sameDay}` : `${view.change > 0 ? '▲' : '▼'} ${percent(view.change)} vs ${lastMonth}${sameDay}`;
+  const perDay = daily(items, month, today(), range);
+  // Only a tapped day that is still on screen is highlighted; with nothing tapped, no bar is.
+  const shownIndex = selectedDay === null ? -1 : perDay.days.indexOf(selectedDay);
+  const shownDay = shownIndex >= 0 && perDay.values[shownIndex] !== null ? selectedDay : null;
+  const shownCount = shownIndex >= 0 ? perDay.counts[shownIndex] : 0;
+  const dayDetail = shownDay === null ? null : {
+    title: `${weekday(month, shownDay)}, ${shownDay} ${monthShort(month)}`,
+    amount: money(perDay.values[shownIndex] ?? 0),
+    count: shownCount === 0 ? 'Nothing paid' : `${shownCount} paid record${shownCount === 1 ? '' : 's'}`,
+  };
+  // A touch anywhere closes the day box, except one that starts inside the chart (the chart handles those itself).
+  const touchInChart = useRef(false);
+  const closeDayBox = () => { if (!touchInChart.current) setSelectedDay(null); touchInChart.current = false; };
+  const outsideTouch = Platform.OS === 'web' ? { onPointerDown: closeDayBox } : { onTouchStart: closeDayBox };
+  const busyOrLoading = !loaded || busy;
 
   function open(item?: Expense) {
     setEditing(item ?? null); setMerchant(item?.merchant ?? ''); setAmount(item ? (item.amount / 100).toFixed(2) : '');
@@ -74,10 +108,7 @@ function LedgerDashboard() {
     const item: Expense = { id: editing?.id ?? `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`, merchant: merchant.trim(), amount: parsed, date, category, status, kind, source: editing?.source ?? 'Manual entry', note: editing?.note ?? '', ...(editing?.email ? { email: editing.email } : {}) };
     if (await commit(editing ? items.map(old => old.id === editing.id ? item : old) : [...items, item])) setVisible(false);
   }
-  function shiftMonth(offset: number) {
-    const value = new Date(`${month}-01T12:00:00`); value.setMonth(value.getMonth() + offset);
-    setMonth(`${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}`);
-  }
+  const shiftMonth = (offset: number) => { setMonth(shiftMonthKey(month, offset)); setSelectedDay(null); };
   async function loadSamples() { await commit(mergeExpenses(items, sampleExpenses())); }
   function confirmDeleteAll() {
     const title = 'Delete all expenses?';
@@ -90,113 +121,159 @@ function LedgerDashboard() {
     try { await Share.share({ title: 'Ledger expense CSV', message: toCsv(items) }); }
     catch { Alert.alert('Sharing unavailable', 'Please try again on your Android device.'); }
   }
-  const row = (item: Expense) => <Pressable
+  const row = (item: Expense, last = false) => <Pressable
     accessibilityRole="button"
     accessibilityLabel={`Edit ${item.merchant}, ${money(item.amount)}, ${item.status}`}
     key={item.id} onPress={() => open(item)}
-    style={({ pressed }) => [s.row, stacked && s.rowStacked, pressed && s.rowPressed]}>
-    <View style={s.rowIdentity}>
-      <View style={s.avatar}><Icon name="receipt" size={20} color={c.primary}/></View>
-      <View style={s.rowDescription}><Text style={s.rowTitle}>{item.merchant}</Text><Text style={s.muted}>{item.category} · {item.date}</Text></View>
+    style={({ pressed }) => [s.row, last && s.rowLast, stacked && s.rowStacked, pressed && s.rowPressed]}>
+    <View style={s.rowDescription}>
+      <Text numberOfLines={1} style={s.rowTitle}>{item.merchant}</Text>
+      <Text style={s.muted}>{item.category} · {item.status === 'unpaid' ? 'due ' : ''}{shortDate(item.date)}</Text>
     </View>
     <View style={[s.rowFigures, stacked && s.rowFiguresStacked]}>
-      <Text style={[s.amount, item.kind === 'refund' && s.refund]}>{item.kind === 'refund' ? '−' : ''}{money(item.amount)}</Text>
-      <Text style={[s.badge, item.status === 'review' && s.reviewText]}>{item.status === 'review' ? 'Needs review' : item.status === 'unpaid' ? 'Unpaid · due date' : item.kind === 'refund' ? 'Refund received' : 'Paid'}</Text>
+      <Text style={s.amount}>{item.kind === 'refund' ? '−' : ''}{money(item.amount)}</Text>
+      <Pill item={item} />
     </View>
   </Pressable>;
+  const list = (records: Expense[]) => records.length > 0 && <View style={s.card}>{records.map((item, i) => row(item, i === records.length - 1))}</View>;
   const empty = (title: string, body: string) => <View style={s.empty}>
-    <View style={s.emptyMark}><Icon name="receipt" size={25} color={c.primary}/></View>
     <Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text>
   </View>;
-  const navigation = <View accessibilityRole="tablist" onLayout={event => { if (!expanded) setNavHeight(event.nativeEvent.layout.height); }} style={[s.nav, expanded && s.navRail]}>
-    {expanded && <View style={s.railBrand}><Icon name="receipt" size={28} color={c.onDark}/></View>}
-    {destinations.map(({ label, icon }) => <Pressable key={label}
+  const link = (label: string) => <View style={s.inlineAction}><Text style={s.link}>{label}</Text><Icon name="arrow" size={16} color={c.primaryText}/></View>;
+  // Add lives in the dock between Inbox and Upcoming; on the wide side rail it sits under the tabs.
+  const addButton = <Pressable key="add" accessibilityRole="button" accessibilityLabel="Add an expense" accessibilityState={{ disabled: busyOrLoading }} disabled={busyOrLoading} onPress={() => open()}
+    style={({ pressed }) => [expanded ? s.railAdd : s.dockAddSlot, pressed && s.buttonPressed, busyOrLoading && s.disabled]}>
+    {expanded ? <><Icon name="plus" size={20} color={c.onButton}/><Text style={s.railAddText}>Add</Text></> : <View style={s.dockAdd}><Icon name="plus" size={24} color={c.onButton}/></View>}
+  </Pressable>;
+  const navigation = <View accessibilityRole="tablist" style={expanded ? s.rail : s.dock}>
+    {expanded && <Text style={s.railBrand}>ledger.</Text>}
+    {destinations.flatMap(({ label, icon }) => [<Pressable key={label}
       accessibilityRole="tab" accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)}
-      style={({ pressed }) => [s.navItem, expanded && s.railItem, pressed && s.navPressed]}>
-      <View style={[s.navIcon, tab === label && s.navIconActive]}><Icon name={icon} size={21} color={tab === label ? c.onPrimary : c.mutedOnDark}/></View>
-      <Text style={[s.navText, tab === label && s.navActive]}>{label}</Text>
-    </Pressable>)}
+      style={({ pressed }) => [s.navItem, expanded && s.railItem, tab === label && s.navItemActive, pressed && tab !== label && s.navPressed]}>
+      <Icon name={icon} size={20} color={tab === label ? c.onButton : c.mutedOnDark}/>
+      <Text numberOfLines={1} style={[s.navText, tab === label && s.navActive]}>{label}</Text>
+    </Pressable>, ...(label === 'Inbox' && !expanded ? [addButton] : [])])}
+    {expanded && addButton}
   </View>;
 
-  return <View style={[s.app, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
-    <StatusBar barStyle="dark-content" />
+  return <View {...outsideTouch} style={[s.app, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <StatusBar barStyle="light-content" />
     <View style={[s.shell, expanded && s.shellExpanded]}>
       {expanded && navigation}
       <View style={s.workspace}>
         <View style={s.header}>
-          <View style={s.wordmark}><View style={s.brandMark}><View style={s.brandLine}/><View style={[s.brandLine, s.brandLineShort]}/></View><Text style={s.logo}>ledger.</Text></View>
-          <View style={s.localBadge}><Icon name="device" size={15} color={c.muted}/><Text numberOfLines={1} style={s.localText}>{displayName}</Text></View>
+          <View style={s.headerInner}>
+            {!expanded && <Text style={s.logo}>ledger.</Text>}
+            <Text numberOfLines={1} style={s.account}>{displayName}</Text>
+          </View>
         </View>
-        <ScrollView key={tab} contentContainerStyle={[s.content, expanded && s.contentExpanded]} keyboardShouldPersistTaps="handled">
+        <ScrollView key={tab} contentContainerStyle={[s.content, expanded ? s.contentExpanded : { paddingBottom: DOCK_HEIGHT + DOCK_INSET + 32 }]} keyboardShouldPersistTaps="handled">
           {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
           {!loaded && !storageError && <Text accessibilityLiveRegion="polite" style={s.intro}>Opening your ledger…</Text>}
-          <View style={s.titleRow}><Text accessibilityRole="header" style={s.title}>{tab === 'Overview' ? 'Your money,\nat a glance.' : tab === 'Inbox' ? 'Expense inbox' : tab === 'Upcoming' ? 'Coming up' : 'Make it yours'}</Text></View>
 
           {tab === 'Overview' && <>
             <View style={s.statement}>
               <View style={s.monthRow}>
-                <Text style={s.month}>{monthName}</Text>
+                <Text accessibilityRole="header" style={s.statementMonth}>{monthName}</Text>
                 <View style={s.monthControls}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shiftMonth(-1)} style={({ pressed }) => [s.monthArrow, pressed && s.navPressed]}><Icon name="left" size={19} color={c.onDark}/></Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shiftMonth(1)} style={({ pressed }) => [s.monthArrow, pressed && s.navPressed]}><Icon name="right" size={19} color={c.onDark}/></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={() => shiftMonth(-1)} style={({ pressed }) => [s.monthArrow, pressed && s.darkPressed]}><Icon name="left" size={18} color={c.onDark}/></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={() => shiftMonth(1)} style={({ pressed }) => [s.monthArrow, pressed && s.darkPressed]}><Icon name="right" size={18} color={c.onDark}/></Pressable>
                 </View>
               </View>
-              <View style={s.balance}><Text style={s.balanceLabel}>Total spent</Text><Text adjustsFontSizeToFit numberOfLines={1} style={s.balanceAmount}>{money(stats.total)}</Text><Text style={s.statementMuted}>{stats.count} confirmed records · refunds deducted</Text></View>
-              <View style={s.statementFooter}><Icon name="check" size={16} color={c.mutedOnDark}/><Text style={s.statementMuted}>Only paid records count toward this total.</Text></View>
+
+              <View style={s.answer}>
+                <Text style={s.labelOnDark}>{view.running ? 'Spent this month' : `Spent in ${thisMonth}`}</Text>
+                <Text adjustsFontSizeToFit numberOfLines={1} style={s.figure}>{money(stats.total)}</Text>
+                <Text style={s.labelOnDark}>{stats.count === 0 ? 'No paid records yet' : `${stats.count} paid record${stats.count === 1 ? '' : 's'} · refunds deducted`}</Text>
+                {!!changeLine && <Text style={[s.change, view.change !== null && view.change > 0 && s.changeUp]}>{changeLine}</Text>}
+              </View>
+
+              <View style={s.statementRule}/>
+              {perDay.values.every(value => !value)
+                ? <Text style={[s.labelOnDark, s.chartEmpty]}>Nothing paid in {thisMonth} yet.</Text>
+                : <>
+                  <SpendChart days={perDay.days} values={perDay.values} range={range} monthShort={monthShort(month)} selected={shownDay} onSelect={setSelectedDay} detail={dayDetail} onTouchInside={() => { touchInChart.current = true; }}
+                    describe={d => { const i = perDay.days.indexOf(d); return `${weekday(month, d)} ${d} ${monthShort(month)}, ${money(perDay.values[i] ?? 0)}`; }} />
+                </>}
+              <View accessibilityRole="tablist" style={s.range}>
+                {([[7, '7 days'], [15, '15 days'], ['month', 'Month']] as const).map(([value, name]) =>
+                  <Pressable key={name} accessibilityRole="tab" accessibilityState={{ selected: range === value }} onPress={() => setRange(value)}
+                    style={({ pressed }) => [s.rangeOption, range === value && s.rangeSelected, pressed && range !== value && s.darkPressed]}>
+                    <Text style={range === value ? s.rangeTextSelected : s.rangeText}>{name}</Text>
+                  </Pressable>)}
+              </View>
             </View>
-            <View style={[s.tiles, stacked && s.tilesStacked]}>
-              <Pressable accessibilityRole="button" onPress={() => setTab('Upcoming')} style={({ pressed }) => [s.tile, pressed && s.rowPressed]}>
-                <Text style={s.muted}>Unpaid invoices · all dates</Text><Text style={s.tileValue}>{money(stats.unpaid)}</Text><View style={s.inlineAction}><Text style={s.tileFoot}>View upcoming bills</Text><Icon name="arrow" size={16} color={c.primary}/></View>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => { setFilter('Review'); setTab('Inbox'); }} style={({ pressed }) => [s.tile, s.tileDivider, stacked && s.tileDividerStacked, pressed && s.rowPressed]}>
-                <Text style={s.muted}>Needs your review</Text><Text style={s.tileValue}>{stats.review.toString().padStart(2, '0')}</Text><View style={s.inlineAction}><Text style={s.tileFoot}>Check expense details</Text><Icon name="arrow" size={16} color={c.primary}/></View>
-              </Pressable>
+
+            <View style={s.card}>
+              <Text accessibilityRole="header" style={s.cardTitle}>Waiting on you</Text>
+              <View style={[s.split, stacked && s.splitStacked]}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Unpaid bills ${money(stats.unpaid)}. View upcoming`} onPress={() => setTab('Upcoming')} style={({ pressed }) => [s.cell, pressed && s.rowPressed]}>
+                  <Text style={s.label}>Unpaid bills</Text>
+                  <Text adjustsFontSizeToFit numberOfLines={1} style={s.cellValue}>{money(stats.unpaid)}</Text>
+                  <Text style={s.muted}>{upcoming.length === 0 ? 'No bills waiting' : `${upcoming.length} bill${upcoming.length === 1 ? '' : 's'} · ${upcoming[0].merchant} due ${shortDate(upcoming[0].date)}`}</Text>
+                  {link('View upcoming')}
+                </Pressable>
+                <View style={stacked ? s.dividerStacked : s.divider}/>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${review.length} to review. Review now`} onPress={() => { setFilter('Review'); setTab('Inbox'); }} style={({ pressed }) => [s.cell, pressed && s.rowPressed]}>
+                  <Text style={s.label}>To review</Text>
+                  <Text style={s.cellValue}>{review.length}</Text>
+                  <Text style={s.muted}>{review.length === 0 ? 'Nothing to check' : `${review[0].merchant} · ${money(review[0].amount)}${review.length > 1 ? ` · +${review.length - 1} more` : ''}`}</Text>
+                  {link(review.length === 0 ? 'Open inbox' : 'Review now')}
+                </Pressable>
+              </View>
             </View>
+
             <View style={[s.details, expanded && s.detailsExpanded]}>
-              <View style={s.detailColumn}>
-                <Text accessibilityRole="header" style={s.sectionTitle}>Where it went</Text>
-                <View style={s.breakdown}>{stats.categories.some(item => item.amount !== 0) ? stats.categories.filter(item => item.amount !== 0).map(item => <View key={item.category} style={s.category}>
-                  <View style={s.categoryRow}><Text style={s.rowTitle}>{item.category}</Text><Text style={s.categoryAmount}>{money(item.amount)}</Text></View>
-                  <View style={s.track}><View style={[s.trackFill, { width: `${Math.min(100, Math.abs(item.amount) / Math.max(...stats.categories.map(value => Math.abs(value.amount)), 1) * 100)}%` }]}/></View>
-                </View>) : empty('A fresh start', 'Add an expense or load sample invoices to see your spending breakdown.')}</View>
+              <View style={[s.card, s.detailColumn]}>
+                <Text accessibilityRole="header" style={s.cardTitle}>Where it went</Text>
+                {view.categories.length > 0 ? <>
+                  <View style={[s.tableRow, s.tableHead]}><Text style={[s.th, s.tableName]}>Category</Text><Text style={[s.th, s.tableNum]}>{thisMonth}</Text><Text style={[s.th, s.tableNum]}>vs {monthShort(view.previous)}</Text></View>
+                  {view.categories.map((item, i) => <View key={item.category} style={[s.tableRow, i === view.categories.length - 1 && s.rowLast]}>
+                    <Text style={[s.td, s.tableName]}>{item.category}</Text>
+                    <Text style={[s.td, s.tableNum]}>{money(item.amount)}</Text>
+                    <Text style={[s.td, s.tableNum, s.mutedNum, item.change !== null && item.change > 0 && s.tableUp]}>{item.change === null ? (item.amount > 0 ? 'new' : '—') : Math.abs(item.change) < 0.005 ? 'no change' : percent(item.change, 0)}</Text>
+                  </View>)}
+                </> : empty('A fresh start', 'Add an expense or load sample invoices to see where your money goes.')}
               </View>
               <View style={s.detailColumn}>
-                <View style={s.sectionRow}><Text accessibilityRole="header" style={s.sectionTitle}>Recent activity</Text><Pressable accessibilityRole="button" onPress={() => { setFilter('All'); setTab('Inbox'); }} style={({ pressed }) => [s.textButton, pressed && s.rowPressed]}><Text style={s.link}>View all</Text><Icon name="arrow" size={16} color={c.primary}/></Pressable></View>
-                {recent.slice(0, 4).map(row)}
-                {items.length === 0 && <><Text style={s.intro}>Your next expense starts the story.</Text><ActionButton label="Explore sample invoices" onPress={loadSamples} secondary disabled={!loaded || busy}/><Text style={s.caption}>Five fictional records to explore the review workflow.</Text></>}
+                <View style={s.sectionRow}><Text accessibilityRole="header" style={s.sectionTitle}>Recent activity</Text><Pressable accessibilityRole="button" onPress={() => { setFilter('All'); setTab('Inbox'); }} style={({ pressed }) => [s.textButton, pressed && s.rowPressed]}>{link('View all')}</Pressable></View>
+                {list(recent.slice(0, 4))}
+                {items.length === 0 && loaded && <View style={s.card}><Text style={s.intro}>Your next expense starts the story.</Text><ActionButton label="Explore sample invoices" onPress={loadSamples} secondary disabled={busyOrLoading}/><Text style={s.caption}>Five fictional records to explore the review workflow.</Text></View>}
               </View>
             </View>
           </>}
 
           {tab === 'Inbox' && <>
+            <Text accessibilityRole="header" style={s.title}>Expense inbox</Text>
             <Text style={s.intro}>Every record, with its source. Tap an item to correct details or confirm payment.</Text>
             <View style={s.chips}>{(['All', 'Review'] as const).map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: filter === value }} onPress={() => setFilter(value)} style={({ pressed }) => [s.chip, filter === value && s.chipActive, pressed && s.pressed]}><Text style={filter === value ? s.chipSelected : s.chipText}>{value === 'Review' ? `Needs review (${review.length})` : 'All records'}</Text></Pressable>)}</View>
-            {(filter === 'Review' ? review : recent).map(row)}
+            {list(filter === 'Review' ? review : recent)}
             {(filter === 'Review' ? review : recent).length === 0 && empty(filter === 'Review' ? 'All caught up' : 'Your inbox is ready', filter === 'Review' ? 'There are no records waiting for review.' : 'Add a manual expense or explore the sample invoices.')}
           </>}
 
           {tab === 'Upcoming' && <>
+            <Text accessibilityRole="header" style={s.title}>Coming up</Text>
             <Text style={s.intro}>Unpaid invoices stay here until you confirm payment. Dates shown are due dates.</Text>
-            <View style={s.outstanding}><Text style={s.balanceLabel}>Total outstanding · all dates</Text><Text style={s.outstandingAmount}>{money(stats.unpaid)}</Text></View>
-            {upcoming.map(item => <View key={item.id}>{item.date < today() && <Text style={s.overdue}>Overdue</Text>}{row(item)}</View>)}
+            <View style={s.answer}><Text style={s.label}>Total outstanding · all dates</Text><Text style={s.figureLight}>{money(stats.unpaid)}</Text></View>
+            {upcoming.length > 0 && <View style={s.card}>{upcoming.map((item, i) => <View key={item.id}>{item.date < today() && <Text style={s.overdue}>Overdue</Text>}{row(item, i === upcoming.length - 1)}</View>)}</View>}
             {upcoming.length === 0 && empty('Nothing outstanding', 'Unpaid invoices will appear here, separate from your spending.')}
             <Text style={s.caption}>When paying an invoice, open it, change the status to Paid, and set the date to the payment date.</Text>
           </>}
 
           {tab === 'Settings' && <>
-            <GmailConnection onImport={refresh} disabled={!loaded || busy} Button={ActionButton} styles={s} />
-            <View style={s.settingSection}><View style={s.settingHeading}><Icon name="device" color={c.primary}/><Text accessibilityRole="header" style={s.settingTitle}>Your Ledger account</Text></View><Text style={s.intro}>{account.session?.user.email}</Text><Text style={s.intro}>Expenses are saved in your account and available across your devices. Signing out of this app keeps your expenses and any connected Gmail tracking.</Text><Text style={s.muted}>Currency: INR · Indian rupees</Text><ActionButton label="Sign out" onPress={() => { void account.signOut().catch(reason => Alert.alert('Could not sign out', reason instanceof Error ? reason.message : 'Please try again.')); }} secondary disabled={busy}/></View>
-            <ActionButton label="Load sample invoices" onPress={loadSamples} secondary disabled={!loaded || busy}/>
+            <Text accessibilityRole="header" style={s.title}>Make it yours</Text>
+            <GmailConnection onImport={refresh} disabled={busyOrLoading} Button={ActionButton} styles={s} />
+            <View style={s.settingSection}><View style={s.settingHeading}><Icon name="device" color={c.ink}/><Text accessibilityRole="header" style={s.settingTitle}>Your Ledger account</Text></View><Text style={s.intro}>{account.session?.user.email}</Text><Text style={s.intro}>Expenses are saved in your account and available across your devices. Signing out of this app keeps your expenses and any connected Gmail tracking.</Text><Text style={s.muted}>Currency: INR · Indian rupees</Text><ActionButton label="Sign out" onPress={() => { void account.signOut().catch(reason => Alert.alert('Could not sign out', reason instanceof Error ? reason.message : 'Please try again.')); }} secondary disabled={busy}/></View>
+            <ActionButton label="Load sample invoices" onPress={loadSamples} secondary disabled={busyOrLoading}/>
             <Text style={s.caption}>Adds five fictional records for this month. Loading them again will not duplicate them.</Text>
-            <ActionButton label="Share records as CSV text" onPress={exportRecords} secondary disabled={!loaded || busy}/>
+            <ActionButton label="Share records as CSV text" onPress={exportRecords} secondary disabled={busyOrLoading}/>
             <View style={s.deleteSection}>{confirmingDelete
-              ? <><Text style={s.intro}>Delete all expenses? This permanently deletes your loaded expenses from your account. Gmail remains connected until you disconnect it.</Text><ActionButton label="Yes, delete all expenses" onPress={() => { setConfirmingDelete(false); void commit([]); }} destructive disabled={!loaded || busy}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
-              : <ActionButton label="Delete all expenses" onPress={confirmDeleteAll} secondary destructive disabled={!loaded || busy}/>}</View>
+              ? <><Text style={s.intro}>Delete all expenses? This permanently deletes your loaded expenses from your account. Gmail remains connected until you disconnect it.</Text><ActionButton label="Yes, delete all expenses" onPress={() => { setConfirmingDelete(false); void commit([]); }} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
+              : <ActionButton label="Delete all expenses" onPress={confirmDeleteAll} secondary destructive disabled={busyOrLoading}/>}</View>
             <AccountDeletion disabled={busy}/>
             <Text style={s.caption}>Ledger · Android MVP · Gmail invoice import</Text>
           </>}
         </ScrollView>
-        {(tab === 'Overview' || tab === 'Inbox') && <View pointerEvents="box-none" style={[s.addDock, { bottom: expanded ? 24 : navHeight + 14 }]}><Pressable accessibilityRole="button" accessibilityLabel="Add an expense" accessibilityState={{ disabled: !loaded || busy }} disabled={!loaded || busy} onPress={() => open()} style={({ pressed }) => [s.addButton, pressed && s.addPressed, (!loaded || busy) && s.disabled]}><Icon name="plus" size={26} color={c.onPrimary}/></Pressable></View>}
         {!expanded && navigation}
       </View>
     </View>
@@ -205,65 +282,95 @@ function LedgerDashboard() {
       <KeyboardAvoidingView style={[s.modal, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.formHeader}><Text accessibilityRole="header" style={s.formTitle}>{editing ? 'Review record' : 'New expense'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close expense form" onPress={() => setVisible(false)} style={({ pressed }) => [s.closeButton, pressed && s.rowPressed]}><Icon name="close" color={c.ink}/></Pressable></View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.formContent}>
-          <Text style={s.label}>Merchant</Text><TextInput accessibilityLabel="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Adobe" placeholderTextColor={c.muted} {...inputColors} style={s.input}/>
-          <Text style={s.label}>Amount · INR</Text><TextInput accessibilityLabel="Amount in rupees" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.muted} {...inputColors} style={[s.input, s.amountInput]}/>
-          <Text style={s.label}>{status === 'unpaid' ? 'Due date' : 'Transaction date'} · YYYY-MM-DD</Text><TextInput accessibilityLabel="Date in YYYY-MM-DD format" value={date} onChangeText={setDate} autoCapitalize="none" {...inputColors} style={s.input}/>
-          <Text style={s.label}>Category</Text><View style={s.chips}>{categories.map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: category === value }} key={value} onPress={() => setCategory(value)} style={({ pressed }) => [s.chip, category === value && s.chipActive, pressed && s.pressed]}><Text style={category === value ? s.chipSelected : s.chipText}>{value}</Text></Pressable>)}</View>
-          <Text style={s.label}>Type</Text><View style={s.chips}>{(['expense', 'refund'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: kind === value }} key={value} onPress={() => setKind(value)} style={({ pressed }) => [s.chip, kind === value && s.chipActive, pressed && s.pressed]}><Text style={kind === value ? s.chipSelected : s.chipText}>{value === 'refund' ? 'Refund' : 'Expense'}</Text></Pressable>)}</View>
-          <Text style={s.label}>Payment status</Text><View style={s.chips}>{(['paid', 'unpaid', 'review'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: status === value }} key={value} onPress={() => setStatus(value)} style={({ pressed }) => [s.chip, status === value && s.chipActive, pressed && s.pressed]}><Text style={status === value ? s.chipSelected : s.chipText}>{value === 'review' ? 'Needs review' : value === 'paid' ? 'Paid / received' : 'Unpaid'}</Text></Pressable>)}</View>
-          {editing && <View style={s.source}><Text style={s.label}>Source</Text><Text style={s.rowTitle}>{editing.source}</Text><Text style={s.intro}>{editing.note}</Text>{editing.email && <ActionButton label="Open source in Gmail" onPress={() => { void Linking.openURL(editing.email!.sourceUrl).catch(() => Alert.alert('Could not open Gmail', 'Open Gmail and search for the subject shown above.')); }} secondary disabled={false} />}</View>}
+          <Text style={s.fieldLabel}>Merchant</Text><TextInput accessibilityLabel="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Adobe" placeholderTextColor={c.muted} {...inputColors} style={s.input}/>
+          <Text style={s.fieldLabel}>Amount · INR</Text><TextInput accessibilityLabel="Amount in rupees" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.muted} {...inputColors} style={[s.input, s.amountInput]}/>
+          <Text style={s.fieldLabel}>{status === 'unpaid' ? 'Due date' : 'Transaction date'} · YYYY-MM-DD</Text><TextInput accessibilityLabel="Date in YYYY-MM-DD format" value={date} onChangeText={setDate} autoCapitalize="none" {...inputColors} style={s.input}/>
+          <Text style={s.fieldLabel}>Category</Text><View style={s.chips}>{categories.map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: category === value }} key={value} onPress={() => setCategory(value)} style={({ pressed }) => [s.chip, category === value && s.chipActive, pressed && s.pressed]}><Text style={category === value ? s.chipSelected : s.chipText}>{value}</Text></Pressable>)}</View>
+          <Text style={s.fieldLabel}>Type</Text><View style={s.chips}>{(['expense', 'refund'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: kind === value }} key={value} onPress={() => setKind(value)} style={({ pressed }) => [s.chip, kind === value && s.chipActive, pressed && s.pressed]}><Text style={kind === value ? s.chipSelected : s.chipText}>{value === 'refund' ? 'Refund' : 'Expense'}</Text></Pressable>)}</View>
+          <Text style={s.fieldLabel}>Payment status</Text><View style={s.chips}>{(['paid', 'unpaid', 'review'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: status === value }} key={value} onPress={() => setStatus(value)} style={({ pressed }) => [s.chip, status === value && s.chipActive, pressed && s.pressed]}><Text style={status === value ? s.chipSelected : s.chipText}>{value === 'review' ? 'Needs review' : value === 'paid' ? 'Paid / received' : 'Unpaid'}</Text></Pressable>)}</View>
+          {editing && <View style={s.source}><Text style={s.fieldLabel}>Source</Text><Text style={s.rowTitle}>{editing.source}</Text><Text style={s.intro}>{editing.note}</Text>{editing.email && <ActionButton label="Open source in Gmail" onPress={() => { void Linking.openURL(editing.email!.sourceUrl).catch(() => Alert.alert('Could not open Gmail', 'Open Gmail and search for the subject shown above.')); }} secondary disabled={false} />}</View>}
           {!!formError && <Text accessibilityRole="alert" style={s.error}>{formError}</Text>}
           {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
-          <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={!loaded || busy}/>
+          <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={busyOrLoading}/>
         </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   </View>;
 }
 
+const tabular = { fontVariant: ['tabular-nums'] } as const;
 const s = StyleSheet.create({
   app: { flex: 1, backgroundColor: c.background },
   shell: { flex: 1 }, shellExpanded: { flexDirection: 'row' }, workspace: { flex: 1, minWidth: 0 },
-  header: { paddingHorizontal: 24, paddingVertical: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, borderBottomWidth: 1, borderBottomColor: c.outline },
-  wordmark: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logo: { fontSize: 27, lineHeight: 34, fontWeight: '600', color: c.ink, letterSpacing: -0.8 },
-  brandMark: { width: 28, height: 30, borderRadius: 7, backgroundColor: c.primary, paddingHorizontal: 7, justifyContent: 'center', gap: 5 },
-  brandLine: { height: 2, width: 14, backgroundColor: c.onPrimary }, brandLineShort: { width: 9 },
-  localBadge: { flexDirection: 'row', gap: 5, alignItems: 'center', flexShrink: 1 }, localText: { ...type.label, color: c.muted, flexShrink: 1 },
+  header: { height: 56, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: c.border, paddingHorizontal: 16 },
+  headerInner: { flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%', maxWidth: 1080, alignSelf: 'center' },
+  logo: { fontFamily: font.regular, fontSize: 20, lineHeight: 28, color: c.ink, letterSpacing: -0.4 },
+  account: { ...type.label, color: c.muted, flex: 1, textAlign: 'right' },
+  content: { paddingHorizontal: 16, paddingTop: 24, gap: 16, width: '100%', maxWidth: 1080, alignSelf: 'center' },
+  contentExpanded: { paddingHorizontal: 40, paddingTop: 32, paddingBottom: 48 },
+  title: { ...type.headline, color: c.ink, flexShrink: 1 },
+  monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  monthControls: { flexDirection: 'row', gap: 8 },
+  monthArrow: { width: 40, height: 40, borderRadius: 6, borderWidth: 1, borderColor: c.outlineOnDark, alignItems: 'center', justifyContent: 'center' },
+  // The statement box: the one grey panel on the page, so the month's total is what the eye lands on.
+  statement: { backgroundColor: c.panel, borderRadius: 16, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 20 },
+  statementMonth: { ...type.title, color: c.onDark, flexShrink: 1 },
+  answer: { gap: 4, paddingTop: 12 },
+  labelOnDark: { ...type.label, color: c.mutedOnDark },
+  figure: { fontFamily: font.bold, fontSize: 40, lineHeight: 48, letterSpacing: -1.2, color: c.onDark, ...tabular },
+  change: { ...type.label, color: c.mutedOnDark }, changeUp: { color: c.increaseOnDark },
+  statementRule: { height: 1, backgroundColor: c.outlineOnDark, marginVertical: 16 },
+  chartEmpty: { paddingVertical: 24, textAlign: 'center' },
+  range: { flexDirection: 'row', gap: 2, padding: 3, borderWidth: 1, borderColor: c.outlineOnDark, borderRadius: 8, marginTop: 16 },
+  rangeOption: { flex: 1, minHeight: 40, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  rangeSelected: { backgroundColor: c.onDark },
+  rangeText: { ...type.label, color: c.mutedOnDark }, rangeTextSelected: { fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: c.onButton },
+  darkPressed: { backgroundColor: c.outlineOnDark },
+  label: { ...type.label, color: c.muted, flexShrink: 1 },
   muted: { ...type.label, color: c.muted },
-  content: { paddingHorizontal: 24, paddingTop: 28, paddingBottom: 112, width: '100%', maxWidth: 1080, alignSelf: 'center' },
-  contentExpanded: { paddingHorizontal: 40, paddingTop: 36 },
-  titleRow: { marginBottom: 24 }, title: { ...type.headline, color: c.ink },
-  statement: { backgroundColor: c.ink, borderRadius: 16, paddingHorizontal: 24, paddingTop: 14, paddingBottom: 20 },
-  monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 },
-  month: { ...type.body, color: c.onDark, fontWeight: '500', flexShrink: 1 }, monthControls: { flexDirection: 'row', gap: 8 }, monthArrow: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
-  balance: { paddingTop: 14, paddingBottom: 24 }, balanceLabel: { ...type.body, color: c.mutedOnDark },
-  balanceAmount: { ...type.display, color: c.onDark, marginTop: 4, marginBottom: 8, fontVariant: ['tabular-nums'] },
-  statementMuted: { ...type.label, color: c.mutedOnDark, flexShrink: 1 }, statementFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: 1, borderColor: c.outlineOnDark, paddingTop: 16 },
-  tiles: { flexDirection: 'row', borderBottomWidth: 1, borderColor: c.outline, paddingVertical: 22, marginBottom: 4 }, tilesStacked: { flexDirection: 'column' },
-  tile: { flex: 1, minWidth: 0, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 4 }, tileDivider: { borderLeftWidth: 1, borderColor: c.outline, paddingLeft: 18, marginLeft: 8 }, tileDividerStacked: { borderLeftWidth: 0, borderTopWidth: 1, paddingLeft: 8, paddingTop: 18, marginTop: 12, marginLeft: 0 },
-  tileValue: { fontSize: 25, lineHeight: 34, color: c.ink, fontWeight: '500', marginTop: 8, marginBottom: 6, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  tileFoot: { ...type.label, color: c.primaryText, flexShrink: 1 }, inlineAction: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  details: { gap: 4 }, detailsExpanded: { flexDirection: 'row', gap: 36 }, detailColumn: { flex: 1, minWidth: 0 },
-  sectionTitle: { ...type.title, color: c.ink, marginTop: 28, marginBottom: 18, flexShrink: 1 },
-  breakdown: { paddingTop: 4 }, category: { paddingBottom: 22 }, categoryRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 10 },
-  categoryAmount: { ...type.body, color: c.ink, fontWeight: '500', fontVariant: ['tabular-nums'] }, track: { height: 4, backgroundColor: c.outline, borderRadius: 2 }, trackFill: { height: 4, borderRadius: 2, backgroundColor: c.primary },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, textButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 4, marginTop: 10 }, link: { ...type.label, color: c.primaryText, fontWeight: '600' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderColor: c.outline, paddingVertical: 18, minHeight: 76 }, rowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 8 }, rowPressed: { backgroundColor: c.surface },
-  rowIdentity: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }, rowDescription: { flex: 1, minWidth: 0 }, rowFigures: { alignItems: 'flex-end', maxWidth: '48%', flexShrink: 1 }, rowFiguresStacked: { alignItems: 'flex-start', marginLeft: 48, maxWidth: '100%' },
-  avatar: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: c.primaryContainer },
-  rowTitle: { ...type.body, color: c.ink, fontWeight: '500' }, amount: { ...type.body, color: c.ink, fontWeight: '600', fontVariant: ['tabular-nums'] }, refund: { color: c.primaryText }, badge: { ...type.label, color: c.muted, marginTop: 4 }, reviewText: { color: c.primaryText, fontWeight: '600' },
-  button: { minHeight: 52, borderRadius: 12, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center', padding: 16, marginTop: 16 }, secondary: { backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1 },
-  buttonText: { ...type.body, color: c.onPrimary, fontWeight: '600' }, secondaryText: { color: c.ink }, destructive: { backgroundColor: 'transparent', borderColor: c.error }, destructiveText: { color: c.error }, pressed: { opacity: 0.72 }, disabled: { opacity: 0.4 },
-  addDock: { position: 'absolute', bottom: 98, right: 24, left: 24, alignItems: 'flex-end' }, addButton: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', backgroundColor: c.primary, elevation: 4, shadowColor: c.ink, shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } }, addPressed: { backgroundColor: c.primaryPressed },
-  nav: { flexDirection: 'row', gap: 8, backgroundColor: c.ink, paddingHorizontal: 8, paddingVertical: 12 }, navRail: { flexDirection: 'column', width: 112, paddingTop: 24, gap: 18 },
-  railBrand: { alignItems: 'center', paddingVertical: 20, marginBottom: 24 }, railItem: { flex: 0, minHeight: 72 },
-  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 60, paddingVertical: 2 }, navIcon: { width: 48, minHeight: 30, borderRadius: 16, alignItems: 'center', justifyContent: 'center' }, navIconActive: { backgroundColor: c.primary }, navText: { ...type.label, color: c.mutedOnDark, marginTop: 6, textAlign: 'center' }, navActive: { color: c.onDark, fontWeight: '600' }, navPressed: { backgroundColor: c.outlineOnDark },
-  intro: { ...type.body, color: c.muted, marginTop: 4, marginBottom: 16 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginBottom: 12 }, chip: { borderRadius: 12, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, paddingHorizontal: 16, paddingVertical: 13, minHeight: 48, justifyContent: 'center' }, chipActive: { backgroundColor: c.primaryContainer, borderColor: c.primary }, chipSelected: { ...type.body, color: c.onPrimaryContainer, fontWeight: '600' }, chipText: { ...type.body, color: c.muted },
-  empty: { paddingVertical: 32, alignItems: 'center', gap: 12 }, emptyMark: { width: 52, height: 52, backgroundColor: c.surface, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 4 }, emptyTitle: { ...type.title, color: c.ink, textAlign: 'center' }, emptyBody: { ...type.body, color: c.muted, textAlign: 'center', maxWidth: 300 }, caption: { ...type.label, color: c.muted, marginVertical: 12 },
-  outstanding: { backgroundColor: c.ink, borderRadius: 16, padding: 24, marginTop: 8, marginBottom: 12 }, outstandingAmount: { ...type.headline, color: c.onDark, marginTop: 12, fontVariant: ['tabular-nums'] }, overdue: { ...type.label, color: c.error, fontWeight: '600', marginTop: 24 },
-  settingSection: { borderBottomWidth: 1, borderColor: c.outline, paddingTop: 12, paddingBottom: 24, marginBottom: 16 }, settingHeading: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 12 }, settingTitle: { ...type.title, color: c.ink, flexShrink: 1 }, statusPill: { backgroundColor: c.surface, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, alignSelf: 'flex-start' }, deleteSection: { marginTop: 36 },
-  modal: { flex: 1, backgroundColor: c.background }, formHeader: { paddingHorizontal: 24, paddingVertical: 18, borderBottomWidth: 1, borderColor: c.outline, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, formTitle: { ...type.headline, color: c.ink, flexShrink: 1 }, closeButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24 },
-  formContent: { padding: 24, paddingBottom: 48, width: '100%', maxWidth: 620, alignSelf: 'center' }, label: { ...type.body, fontWeight: '500', color: c.ink, marginTop: 20, marginBottom: 10 }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1, borderRadius: 12, padding: 16, minHeight: 56 }, amountInput: { fontSize: 26, lineHeight: 34, fontVariant: ['tabular-nums'] }, source: { borderTopWidth: 1, borderColor: c.outline, marginTop: 24 }, error: { ...type.body, color: c.error, backgroundColor: c.errorContainer, padding: 16, borderRadius: 12, marginVertical: 12 },
+  tableUp: { color: c.negative }, figureLight: { ...type.figure, color: c.ink, ...tabular },
+  card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 16, padding: 16 },
+  cardTitle: { ...type.title, color: c.ink, marginBottom: 12 },
+  split: { flexDirection: 'row', alignItems: 'stretch' }, splitStacked: { flexDirection: 'column' },
+  cell: { flex: 1, minWidth: 0, gap: 4, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 4 },
+  divider: { width: 1, backgroundColor: c.border, marginHorizontal: 12 }, dividerStacked: { height: 1, backgroundColor: c.border, marginVertical: 12 },
+  cellValue: { fontFamily: font.regular, fontSize: 22, lineHeight: 30, color: c.ink, ...tabular },
+  inlineAction: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
+  link: { fontFamily: font.regular, fontSize: 13, lineHeight: 18, color: c.primaryText },
+  details: { gap: 16 }, detailsExpanded: { flexDirection: 'row', alignItems: 'flex-start', gap: 24 }, detailColumn: { flex: 1, minWidth: 0 },
+  tableRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36, borderBottomWidth: 1, borderColor: c.rule, gap: 8 },
+  tableHead: { minHeight: 28 },
+  th: { ...type.label, color: c.muted }, td: { fontFamily: font.light, fontSize: 14, lineHeight: 20, color: c.ink, ...tabular },
+  tableName: { flex: 1.2 }, tableNum: { flex: 1, textAlign: 'right' }, mutedNum: { color: c.muted },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 },
+  sectionTitle: { ...type.title, color: c.ink, flexShrink: 1 },
+  textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4, borderRadius: 6 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderBottomWidth: 1, borderColor: c.rule, paddingVertical: 12, minHeight: 64 },
+  rowLast: { borderBottomWidth: 0 }, rowStacked: { flexDirection: 'column', alignItems: 'stretch', gap: 8 }, rowPressed: { backgroundColor: c.raised },
+  rowDescription: { flex: 1, minWidth: 0, gap: 2 }, rowFigures: { alignItems: 'flex-end', gap: 4, flexShrink: 0 }, rowFiguresStacked: { alignItems: 'flex-start' },
+  rowTitle: { ...type.bodyStrong, color: c.ink }, amount: { ...type.bodyStrong, color: c.ink, ...tabular },
+  pill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }, pillText: { ...type.pill },
+  pillNeutral: { backgroundColor: c.pillNeutral }, onPillNeutral: { color: c.onPillNeutral },
+  pillWarning: { backgroundColor: c.pillWarning, borderWidth: 1, borderColor: c.pillWarningBorder, paddingVertical: 1, paddingHorizontal: 7 }, onPillWarning: { color: c.onPillWarning },
+  pillUnpaid: { backgroundColor: c.pillUnpaid }, onPillUnpaid: { color: c.onPillUnpaid },
+  button: { minHeight: 48, borderRadius: 6, backgroundColor: c.button, alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 16 }, buttonPressed: { backgroundColor: c.buttonPressed },
+  secondary: { backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1 },
+  buttonText: { ...type.bodyStrong, color: c.onButton }, secondaryText: { color: c.ink }, destructive: { backgroundColor: 'transparent', borderColor: c.error, borderWidth: 1 }, destructiveText: { color: c.error }, pressed: { opacity: 0.72 }, disabled: { opacity: 0.4 },
+  dock: { position: 'absolute', left: DOCK_INSET, right: DOCK_INSET, bottom: DOCK_INSET, height: DOCK_HEIGHT, borderRadius: DOCK_HEIGHT / 2, backgroundColor: c.bar, borderWidth: 1, borderColor: c.border, flexDirection: 'row', padding: 6, gap: 4 },
+  rail: { width: 112, backgroundColor: c.bar, borderRightWidth: 1, borderRightColor: c.border, paddingTop: 20, paddingHorizontal: 10, gap: 8 },
+  railBrand: { fontFamily: font.regular, fontSize: 20, lineHeight: 28, color: c.onDark, textAlign: 'center', marginBottom: 20 },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: (DOCK_HEIGHT - 12) / 2 }, railItem: { flex: 0, minHeight: 64, borderRadius: 12 },
+  dockAddSlot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  dockAdd: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.button, alignItems: 'center', justifyContent: 'center' },
+  railAdd: { minHeight: 48, marginTop: 8, borderRadius: 12, backgroundColor: c.button, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  railAddText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: c.onButton },
+  navItemActive: { backgroundColor: c.button }, navPressed: { opacity: 0.7 },
+  navText: { fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.mutedOnDark }, navActive: { color: c.onButton, fontFamily: font.medium },
+  intro: { ...type.body, color: c.muted },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4, marginBottom: 4 }, chip: { borderRadius: 6, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, paddingHorizontal: 14, paddingVertical: 10, minHeight: 44, justifyContent: 'center' }, chipActive: { backgroundColor: c.button, borderColor: c.button }, chipSelected: { ...type.bodyStrong, color: c.onButton }, chipText: { ...type.body, color: c.muted },
+  empty: { paddingVertical: 24, alignItems: 'center', gap: 8 }, emptyTitle: { ...type.title, color: c.ink, textAlign: 'center' }, emptyBody: { ...type.body, color: c.muted, textAlign: 'center', maxWidth: 300 }, caption: { ...type.label, color: c.muted, marginVertical: 8 },
+  overdue: { ...type.pill, color: c.negative, marginTop: 12 },
+  settingSection: { borderBottomWidth: 1, borderColor: c.border, paddingTop: 8, paddingBottom: 24, gap: 8 }, settingHeading: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 4 }, settingTitle: { ...type.title, color: c.ink, flexShrink: 1 }, deleteSection: { marginTop: 24 },
+  modal: { flex: 1, backgroundColor: c.background }, formHeader: { paddingHorizontal: 16, height: 56, borderBottomWidth: 1, borderColor: c.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, formTitle: { ...type.title, color: c.ink, flexShrink: 1 }, closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+  formContent: { padding: 16, paddingBottom: 48, width: '100%', maxWidth: 620, alignSelf: 'center' }, fieldLabel: { ...type.label, color: c.ink, marginTop: 20, marginBottom: 8 }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1, borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48 }, amountInput: { ...numeralStyle(font.light), fontSize: 26, lineHeight: 34, ...tabular }, source: { borderTopWidth: 1, borderColor: c.border, marginTop: 24 }, error: { ...type.body, color: c.error, backgroundColor: c.errorContainer, padding: 14, borderRadius: 6 },
 });

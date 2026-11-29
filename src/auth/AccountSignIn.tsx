@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../Text';
 import { useAccount } from './AccountProvider';
-import { colors as c, type } from '../theme';
+import { colors as c, font, type } from '../theme';
 
 export function AccountSignIn() {
   const account = useAccount();
@@ -16,4 +17,4 @@ export function AccountSignIn() {
   </View></View>;
 }
 
-const s = StyleSheet.create({ page: { flex: 1, backgroundColor: c.background, justifyContent: 'center', padding: 28 }, content: { width: '100%', maxWidth: 440, alignSelf: 'center', gap: 24 }, brand: { fontSize: 36, fontWeight: '600', color: c.ink }, title: { ...type.headline, color: c.ink }, body: { ...type.body, color: c.muted }, button: { backgroundColor: c.primary, borderRadius: 12, padding: 18, alignItems: 'center', minHeight: 52 }, buttonText: { color: c.onPrimary, fontWeight: '600', fontSize: 16 }, error: { ...type.body, color: c.error } });
+const s = StyleSheet.create({ page: { flex: 1, backgroundColor: c.background, justifyContent: 'center', padding: 28 }, content: { width: '100%', maxWidth: 440, alignSelf: 'center', gap: 24 }, brand: { fontFamily: font.regular, fontSize: 32, color: c.ink, letterSpacing: -0.6 }, title: { ...type.headline, color: c.ink }, body: { ...type.body, color: c.muted }, button: { backgroundColor: c.button, borderRadius: 6, padding: 18, alignItems: 'center', minHeight: 52 }, buttonText: { color: c.onButton, fontFamily: font.regular, fontSize: 16 }, error: { ...type.body, color: c.error } });

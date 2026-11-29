@@ -1,5 +1,6 @@
 import { Link } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../Text';
 import { useAccount } from '../../auth/AccountProvider';
 import { AccountDeletion } from '../../auth/AccountDeletion';
 import { AccountSignIn } from '../../auth/AccountSignIn';

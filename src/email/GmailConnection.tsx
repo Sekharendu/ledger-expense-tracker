@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
-import { Text, View, type TextStyle, type ViewStyle } from 'react-native';
+import { View, type TextStyle, type ViewStyle } from 'react-native';
+import { Text } from '../Text';
 import { useGmail } from './useGmail';
 
 type Props = {

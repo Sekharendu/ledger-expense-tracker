@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../Text';
 import { useAccount } from './AccountProvider';
-import { colors as c, type } from '../theme';
+import { colors as c, font, type } from '../theme';
 
 export function AccountDeletion({ disabled = false }: { disabled?: boolean }) {
   const account = useAccount();
@@ -36,8 +37,8 @@ export function AccountDeletion({ disabled = false }: { disabled?: boolean }) {
 }
 
 const s = StyleSheet.create({
-  outline: { borderWidth: 1, borderColor: c.error, borderRadius: 12, padding: 16, minHeight: 52, alignItems: 'center', marginTop: 16 }, deleteText: { ...type.body, color: c.error, fontWeight: '600' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }, modalScroll: { flexGrow: 1, justifyContent: 'center', padding: 24 }, dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: c.background, borderRadius: 20, padding: 24, gap: 18 },
+  outline: { borderWidth: 1, borderColor: c.error, borderRadius: 12, padding: 16, minHeight: 52, alignItems: 'center', marginTop: 16 }, deleteText: { ...type.body, color: c.error, fontFamily: font.medium },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }, modalScroll: { flexGrow: 1, justifyContent: 'center', padding: 24 }, dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: c.background, borderWidth: 1, borderColor: c.border, borderRadius: 20, padding: 24, gap: 18 },
   heading: { ...type.title, color: c.ink }, body: { ...type.body, color: c.ink }, label: { ...type.label, color: c.muted }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, borderRadius: 10, padding: 14 },
-  error: { ...type.body, color: c.error }, deleteButton: { minHeight: 52, borderRadius: 12, backgroundColor: c.error, padding: 16, alignItems: 'center' }, deleteButtonText: { ...type.body, color: c.onPrimary, fontWeight: '600' }, cancel: { minHeight: 48, alignItems: 'center', justifyContent: 'center' }, pressed: { opacity: 0.8 }, disabled: { opacity: 0.45 },
+  error: { ...type.body, color: c.error }, deleteButton: { minHeight: 52, borderRadius: 12, backgroundColor: c.error, padding: 16, alignItems: 'center' }, deleteButtonText: { ...type.body, color: c.onPrimary, fontFamily: font.medium }, cancel: { minHeight: 48, alignItems: 'center', justifyContent: 'center' }, pressed: { opacity: 0.8 }, disabled: { opacity: 0.45 },
 });

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Platform, Text, View, Pressable } from 'react-native';
+import { Platform, View, Pressable } from 'react-native';
+import { Text } from '../../Text';
 import { useLinkingURL } from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { useAccount } from '../../auth/AccountProvider';

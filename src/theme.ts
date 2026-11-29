@@ -1,27 +1,57 @@
-// Area balance: cream workspace 60%, dark chocolate anchors 30%, caramel accents 10%.
+// Dark monochrome on 60-30-10: black ground (60), greys for structure (30), solid white only for
+// actions and selection (10). Text is off-white so it doesn't glare; status is shown by shape and words, not hue.
 export const colors = {
-  background: '#FDFBD4',
-  surface: '#F3EDCC',
-  ink: '#38240D',
-  muted: '#713600',
-  outline: '#D9C8A7',
-  primary: '#C05800',
-  primaryText: '#713600',
-  primaryPressed: '#713600',
-  onPrimary: '#FFFFFF',
-  primaryContainer: '#F5E1BD',
-  onPrimaryContainer: '#713600',
-  onDark: '#FDFBD4',
-  mutedOnDark: '#DDD0AD',
-  outlineOnDark: '#604322',
-  error: '#963E32',
-  errorContainer: '#F5E6E1',
+  background: '#0A0A0A',
+  surface: '#0A0A0A', // cards sit on the ground and are drawn by their outline
+  raised: '#171717',
+  panel: '#262626', // the one summary panel per screen
+  bar: '#171717', // tab bar and side rail
+  border: '#2E2E2E',
+  rule: '#262626',
+  ink: '#FAFAFA',
+  muted: '#A3A3A3',
+  outline: '#3A3A3A',
+  primary: '#FFFFFF',
+  primaryText: '#FAFAFA',
+  primaryPressed: '#D4D4D4',
+  onPrimary: '#0A0A0A',
+  primaryContainer: '#404040',
+  onPrimaryContainer: '#FAFAFA',
+  button: '#FFFFFF',
+  buttonPressed: '#D4D4D4',
+  onButton: '#0A0A0A',
+  onDark: '#FAFAFA',
+  mutedOnDark: '#A3A3A3',
+  outlineOnDark: '#404040',
+  barOnDark: '#5C5C5C',
+  baselineOnDark: '#4A4A4A',
+  increaseOnDark: '#FAFAFA',
+  negative: '#FAFAFA',
+  compare: '#525252',
+  grid: '#262626',
+  pillNeutral: '#262626', onPillNeutral: '#D4D4D4',
+  pillWarning: 'transparent', pillWarningBorder: '#525252', onPillWarning: '#D4D4D4',
+  pillUnpaid: '#FFFFFF', onPillUnpaid: '#0A0A0A',
+  error: '#FAFAFA',
+  errorContainer: '#262626',
+} as const;
+
+// DM Sans is loaded per weight in src/app/_layout.tsx. Use the family, not fontWeight:
+// Android ignores fontWeight for custom fonts and would fall back to the system face.
+export const font = {
+  light: 'DMSans_300Light',
+  regular: 'DMSans_400Regular',
+  medium: 'DMSans_500Medium',
+  bold: 'DMSans_700Bold',
 } as const;
 
 export const type = {
-  display: { fontSize: 44, lineHeight: 54, fontWeight: '500', letterSpacing: -1.2 },
-  headline: { fontSize: 30, lineHeight: 38, fontWeight: '500', letterSpacing: -0.6 },
-  title: { fontSize: 18, lineHeight: 26, fontWeight: '600', letterSpacing: -0.2 },
-  body: { fontSize: 14, lineHeight: 22 },
-  label: { fontSize: 12, lineHeight: 18, fontWeight: '500' },
+  figure: { fontFamily: font.light, fontSize: 36, lineHeight: 44, letterSpacing: -0.8 },
+  display: { fontFamily: font.light, fontSize: 36, lineHeight: 44, letterSpacing: -0.8 },
+  headline: { fontFamily: font.light, fontSize: 24, lineHeight: 32, letterSpacing: -0.3 },
+  title: { fontFamily: font.regular, fontSize: 16, lineHeight: 24 },
+  body: { fontFamily: font.light, fontSize: 15, lineHeight: 22 },
+  bodyStrong: { fontFamily: font.regular, fontSize: 15, lineHeight: 22 },
+  label: { fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
+  pill: { fontFamily: font.medium, fontSize: 12, lineHeight: 16 },
 } as const;
