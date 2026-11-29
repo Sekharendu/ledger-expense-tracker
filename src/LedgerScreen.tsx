@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Alert, Linking, Modal, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
+import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Animated, Easing, Linking, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, TextInput, View, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
 import { numeralStyle, Text } from './Text';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,9 +13,10 @@ import { useCloudExpenses } from './auth/useCloudExpenses';
 import { AccountDeletion } from './auth/AccountDeletion';
 import { daily, monthLong, monthShort, ordinal, overview, shiftMonth as shiftMonthKey, shortDate, weekday, type Range } from './overview';
 import { SpendChart } from './SpendChart';
+import { useReduceMotion } from './useReduceMotion';
+import { FlipSheet, type FlipHandle } from './FlipSheet';
 
-// A non-breaking space after ₹, so the symbol never wraps away from its number.
-const money = (amount: number) => `${amount < 0 ? '−' : ''}₹ ${(Math.abs(amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (amount: number) => `${amount < 0 ? '−' : ''}₹${(Math.abs(amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const percent = (fraction: number, digits = 1) => `${fraction > 0 ? '+' : fraction < 0 ? '−' : ''}${Math.abs(fraction * 100).toFixed(digits)}%`;
 // Android draws the caret in selectionColor unless cursorColor is set; the pale highlight colour made it invisible.
 const inputColors = { cursorColor: c.primary, selectionColor: c.primaryContainer } as const;
@@ -26,6 +27,11 @@ const destinations: { label: Tab; icon: IconName }[] = [
   { label: 'Upcoming', icon: 'clock' }, { label: 'Settings', icon: 'settings' },
 ];
 const DOCK_HEIGHT = 64, DOCK_INSET = 12;
+// The + spin's length, and the share of that time after which the turn is 60% of the way round.
+// The spin eases out (1 − (1 − t)³), so 60% of the turn is reached at t = 1 − ∛0.4, about 26% of the time.
+const SPIN_MS = 380, SPIN_OPEN_AT = 1 - Math.cbrt(0.4);
+// Sample invoices are a testing aid: shown in development builds only, never in the app people download.
+const SHOW_SAMPLES = __DEV__;
 function ActionButton({ label, onPress, secondary = false, destructive = false, disabled }: { label: string; onPress: () => void; secondary?: boolean; destructive?: boolean; disabled: boolean }) {
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [s.button, secondary && s.secondary, destructive && s.destructive, pressed && (secondary ? s.rowPressed : s.buttonPressed), disabled && s.disabled]}><Text style={[s.buttonText, secondary && s.secondaryText, destructive && s.destructiveText]}>{label}</Text></Pressable>;
 }
@@ -34,6 +40,27 @@ function Pill({ item }: { item: Expense }) {
   const ink = item.status === 'review' ? s.onPillWarning : item.status === 'unpaid' ? s.onPillUnpaid : s.onPillNeutral;
   return <View style={[s.pill, tone]}><Text style={[s.pillText, ink]}>{label}</Text></View>;
 }
+
+// One record in a list. Memoised: it redraws only when its own record or layout changes.
+const ExpenseRow = memo(function ExpenseRow({ item, last, stacked, onOpen }: { item: Expense; last: boolean; stacked: boolean; onOpen: (item: Expense) => void }) {
+  return <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={`Edit ${item.merchant}, ${money(item.amount)}, ${item.status}`}
+    onPress={() => onOpen(item)}
+    style={({ pressed }) => [s.row, last && s.rowLast, stacked && s.rowStacked, pressed && s.rowPressed]}>
+    <View style={s.rowDescription}>
+      <Text numberOfLines={1} style={s.rowTitle}>{item.merchant}</Text>
+      <Text style={s.muted}>{item.category} · {item.status === 'unpaid' ? 'due ' : ''}{shortDate(item.date)}</Text>
+    </View>
+    <View style={[s.rowFigures, stacked && s.rowFiguresStacked]}>
+      <Text style={s.amount}>{item.kind === 'refund' ? '−' : ''}{money(item.amount)}</Text>
+      <Pill item={item} />
+    </View>
+  </Pressable>;
+});
+
+// A new id for a record typed in by hand.
+const manualId = () => `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export default function App() {
   const account = useAccount();
@@ -55,33 +82,43 @@ function LedgerDashboard() {
   const stacked = width / fontScale < 350;
   const { items, loaded, storageError, busy, commit, refresh } = useCloudExpenses();
   const [filter, setFilter] = useState<'All' | 'Review'>('All');
+  // The record the form opens on (null for a new one). The form keeps its own field state, so typing redraws only the form.
   const [editing, setEditing] = useState<Expense | null>(null);
   const [visible, setVisible] = useState(false);
-  const [merchant, setMerchant] = useState('');
-  const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(today());
-  const [category, setCategory] = useState<Expense['category']>('Other');
-  const [status, setStatus] = useState<Expense['status']>('paid');
-  const [kind, setKind] = useState<Expense['kind']>('expense');
-  const [formError, setFormError] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [month, setMonth] = useState(today().slice(0, 7));
   const [range, setRange] = useState<Range>('month');
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [spin] = useState(() => new Animated.Value(0));
+  const [rotate] = useState(() => spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }));
+  // Set the moment + is tapped, before the form is visible, so a quick second tap can't open it again.
+  const launching = useRef(false);
+  const reduceMotion = useReduceMotion();
+  // Only a new expense from + flips the page in; editing a record opens the form instantly.
+  const [flip, setFlip] = useState(false);
+  // Each tab eases in: the new page fades up from slightly below instead of swapping in at once.
+  const [tabIn] = useState(() => new Animated.Value(1));
+  const [tabRise] = useState(() => tabIn.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }));
+  // Before paint, so the new page never shows for a frame at full strength before the fade starts.
+  useLayoutEffect(() => {
+    tabIn.setValue(0);
+    Animated.timing(tabIn, { toValue: 1, duration: reduceMotion.current ? 0 : 300, easing: Easing.bezier(0.25, 0.1, 0.25, 1), useNativeDriver: Platform.OS !== 'web' }).start();
+  }, [tab, tabIn, reduceMotion]);
+  const sheet = useRef<FlipHandle>(null);
 
-  const stats = summarize(items, month);
-  const view = overview(items, month, today());
+  const stats = useMemo(() => summarize(items, month), [items, month]);
+  const view = useMemo(() => overview(items, month, today()), [items, month]);
   const thisMonth = monthLong(month);
   const lastMonth = monthLong(view.previous);
   const monthName = `${thisMonth} ${month.slice(0, 4)}`;
-  const review = items.filter(item => item.status === 'review');
-  const upcoming = items.filter(item => item.status === 'unpaid').sort((a, b) => a.date.localeCompare(b.date));
-  const recent = [...items].sort((a, b) => b.date.localeCompare(a.date));
+  const review = useMemo(() => items.filter(item => item.status === 'review'), [items]);
+  const upcoming = useMemo(() => items.filter(item => item.status === 'unpaid').sort((a, b) => a.date.localeCompare(b.date)), [items]);
+  const recent = useMemo(() => [...items].sort((a, b) => b.date.localeCompare(a.date)), [items]);
   const sameDay = view.running ? ` by the ${ordinal(view.cutoff)}` : '';
   const changeLine = view.change === null
     ? (view.total > 0 ? `Nothing recorded in ${lastMonth} to compare` : '')
     : Math.abs(view.change) < 0.0005 ? `Same as ${lastMonth}${sameDay}` : `${view.change > 0 ? '▲' : '▼'} ${percent(view.change)} vs ${lastMonth}${sameDay}`;
-  const perDay = daily(items, month, today(), range);
+  const perDay = useMemo(() => daily(items, month, today(), range), [items, month, range]);
   // Only a tapped day that is still on screen is highlighted; with nothing tapped, no bar is.
   const shownIndex = selectedDay === null ? -1 : perDay.days.indexOf(selectedDay);
   const shownDay = shownIndex >= 0 && perDay.values[shownIndex] !== null ? selectedDay : null;
@@ -93,20 +130,26 @@ function LedgerDashboard() {
   };
   // A touch anywhere closes the day box, except one that starts inside the chart (the chart handles those itself).
   const touchInChart = useRef(false);
-  const closeDayBox = () => { if (!touchInChart.current) setSelectedDay(null); touchInChart.current = false; };
+  const closeDayBox = () => { if (!touchInChart.current && selectedDay !== null) setSelectedDay(null); touchInChart.current = false; };
   const outsideTouch = Platform.OS === 'web' ? { onPointerDown: closeDayBox } : { onTouchStart: closeDayBox };
   const busyOrLoading = !loaded || busy;
 
-  function open(item?: Expense) {
-    setEditing(item ?? null); setMerchant(item?.merchant ?? ''); setAmount(item ? (item.amount / 100).toFixed(2) : '');
-    setDate(item?.date ?? today()); setCategory(item?.category ?? 'Other'); setStatus(item?.status ?? 'paid'); setKind(item?.kind ?? 'expense'); setFormError(''); setVisible(true);
-  }
-  async function save() {
-    const parsed = parseAmount(amount);
-    if (!merchant.trim() || !parsed || !validDate(date)) { setFormError('Enter a merchant, a positive amount with up to 2 decimals, and a valid YYYY-MM-DD date.'); return; }
-    if (kind === 'refund' && status === 'unpaid') { setFormError('A refund must be received (paid) or awaiting review.'); return; }
-    const item: Expense = { id: editing?.id ?? `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`, merchant: merchant.trim(), amount: parsed, date, category, status, kind, source: editing?.source ?? 'Manual entry', note: editing?.note ?? '', ...(editing?.email ? { email: editing.email } : {}) };
-    if (await commit(editing ? items.map(old => old.id === editing.id ? item : old) : [...items, item])) setVisible(false);
+  // Stable, so memoised rows don't redraw when the dashboard does.
+  const open = useCallback((item: Expense) => { setEditing(item); setFlip(false); setVisible(true); }, []);
+  const close = () => sheet.current ? sheet.current.close(() => setVisible(false)) : setVisible(false);
+  // The + turns one full circle clockwise, and the form starts flipping up from the bottom edge once the
+  // turn is 60% of the way round, so the two overlap instead of the form waiting for the spin to stop.
+  // The turn starts at full speed and glides to a stop (no slow wind-up after the tap) and runs on the
+  // native driver so a busy JS thread can't stutter it.
+  function addExpense() {
+    if (visible || launching.current) return;
+    launching.current = true;
+    const duration = reduceMotion.current ? 0 : SPIN_MS;
+    spin.setValue(0);
+    Animated.timing(spin, { toValue: 1, duration, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web', isInteraction: false }).start();
+    setTimeout(() => { launching.current = false; setVisible(true); }, duration * SPIN_OPEN_AT);
+    setEditing(null);
+    setFlip(true);
   }
   const shiftMonth = (offset: number) => { setMonth(shiftMonthKey(month, offset)); setSelectedDay(null); };
   async function loadSamples() { await commit(mergeExpenses(items, sampleExpenses())); }
@@ -121,37 +164,29 @@ function LedgerDashboard() {
     try { await Share.share({ title: 'Ledger expense CSV', message: toCsv(items) }); }
     catch { Alert.alert('Sharing unavailable', 'Please try again on your Android device.'); }
   }
-  const row = (item: Expense, last = false) => <Pressable
-    accessibilityRole="button"
-    accessibilityLabel={`Edit ${item.merchant}, ${money(item.amount)}, ${item.status}`}
-    key={item.id} onPress={() => open(item)}
-    style={({ pressed }) => [s.row, last && s.rowLast, stacked && s.rowStacked, pressed && s.rowPressed]}>
-    <View style={s.rowDescription}>
-      <Text numberOfLines={1} style={s.rowTitle}>{item.merchant}</Text>
-      <Text style={s.muted}>{item.category} · {item.status === 'unpaid' ? 'due ' : ''}{shortDate(item.date)}</Text>
-    </View>
-    <View style={[s.rowFigures, stacked && s.rowFiguresStacked]}>
-      <Text style={s.amount}>{item.kind === 'refund' ? '−' : ''}{money(item.amount)}</Text>
-      <Pill item={item} />
-    </View>
-  </Pressable>;
+  const row = (item: Expense, last = false) => <ExpenseRow key={item.id} item={item} last={last} stacked={stacked} onOpen={open}/>;
   const list = (records: Expense[]) => records.length > 0 && <View style={s.card}>{records.map((item, i) => row(item, i === records.length - 1))}</View>;
   const empty = (title: string, body: string) => <View style={s.empty}>
     <Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text>
   </View>;
   const link = (label: string) => <View style={s.inlineAction}><Text style={s.link}>{label}</Text><Icon name="arrow" size={16} color={c.primaryText}/></View>;
   // Add lives in the dock between Inbox and Upcoming; on the wide side rail it sits under the tabs.
-  const addButton = <Pressable key="add" accessibilityRole="button" accessibilityLabel="Add an expense" accessibilityState={{ disabled: busyOrLoading }} disabled={busyOrLoading} onPress={() => open()}
-    style={({ pressed }) => [expanded ? s.railAdd : s.dockAddSlot, pressed && s.buttonPressed, busyOrLoading && s.disabled]}>
-    {expanded ? <><Icon name="plus" size={20} color={c.onButton}/><Text style={s.railAddText}>Add</Text></> : <View style={s.dockAdd}><Icon name="plus" size={24} color={c.onButton}/></View>}
+  // No pressed background here: the shared light pressed fill used to paint the whole dock slot and flash white behind the circle.
+  const addButton = <Pressable key="add" accessibilityRole="button" accessibilityLabel="Add an expense" accessibilityState={{ disabled: busyOrLoading }} disabled={busyOrLoading} onPress={addExpense}
+    style={[expanded ? s.railAdd : s.dockAddSlot, busyOrLoading && s.disabled]}>
+    <View style={expanded ? s.railAddInner : s.dockAdd}>
+      <Animated.View style={{ transform: [{ rotate }] }}><Icon name="plus" size={expanded ? 20 : 24} color={c.onButton}/></Animated.View>
+      {expanded && <Text style={s.railAddText}>Add</Text>}
+    </View>
   </Pressable>;
   const navigation = <View accessibilityRole="tablist" style={expanded ? s.rail : s.dock}>
     {expanded && <Text style={s.railBrand}>ledger.</Text>}
+    {/* The dock shows icons only (the label stays for screen readers); the wide rail keeps its names. */}
     {destinations.flatMap(({ label, icon }) => [<Pressable key={label}
-      accessibilityRole="tab" accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)}
+      accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)}
       style={({ pressed }) => [s.navItem, expanded && s.railItem, tab === label && s.navItemActive, pressed && tab !== label && s.navPressed]}>
-      <Icon name={icon} size={20} color={tab === label ? c.onButton : c.mutedOnDark}/>
-      <Text numberOfLines={1} style={[s.navText, tab === label && s.navActive]}>{label}</Text>
+      <Icon name={icon} size={expanded ? 20 : 24} color={tab === label ? c.onButton : c.mutedOnDark}/>
+      {expanded && <Text numberOfLines={1} style={[s.navText, tab === label && s.navActive]}>{label}</Text>}
     </Pressable>, ...(label === 'Inbox' && !expanded ? [addButton] : [])])}
     {expanded && addButton}
   </View>;
@@ -167,6 +202,7 @@ function LedgerDashboard() {
             <Text numberOfLines={1} style={s.account}>{displayName}</Text>
           </View>
         </View>
+        <Animated.View style={[s.tabPage, { opacity: tabIn, transform: [{ translateY: tabRise }] }]}>
         <ScrollView key={tab} contentContainerStyle={[s.content, expanded ? s.contentExpanded : { paddingBottom: DOCK_HEIGHT + DOCK_INSET + 32 }]} keyboardShouldPersistTaps="handled">
           {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
           {!loaded && !storageError && <Text accessibilityLiveRegion="polite" style={s.intro}>Opening your ledger…</Text>}
@@ -217,7 +253,8 @@ function LedgerDashboard() {
                 <Pressable accessibilityRole="button" accessibilityLabel={`${review.length} to review. Review now`} onPress={() => { setFilter('Review'); setTab('Inbox'); }} style={({ pressed }) => [s.cell, pressed && s.rowPressed]}>
                   <Text style={s.label}>To review</Text>
                   <Text style={s.cellValue}>{review.length}</Text>
-                  <Text style={s.muted}>{review.length === 0 ? 'Nothing to check' : `${review[0].merchant} · ${money(review[0].amount)}${review.length > 1 ? ` · +${review.length - 1} more` : ''}`}</Text>
+                  {/* Just the count; the spacer keeps the link level with View upcoming beside it. */}
+                  <View style={s.spacer}/>
                   {link(review.length === 0 ? 'Open inbox' : 'Review now')}
                 </Pressable>
               </View>
@@ -233,12 +270,12 @@ function LedgerDashboard() {
                     <Text style={[s.td, s.tableNum]}>{money(item.amount)}</Text>
                     <Text style={[s.td, s.tableNum, s.mutedNum, item.change !== null && item.change > 0 && s.tableUp]}>{item.change === null ? (item.amount > 0 ? 'new' : '—') : Math.abs(item.change) < 0.005 ? 'no change' : percent(item.change, 0)}</Text>
                   </View>)}
-                </> : empty('A fresh start', 'Add an expense or load sample invoices to see where your money goes.')}
+                </> : empty('A fresh start', 'Add an expense or connect Gmail in Settings to see where your money goes.')}
               </View>
               <View style={s.detailColumn}>
                 <View style={s.sectionRow}><Text accessibilityRole="header" style={s.sectionTitle}>Recent activity</Text><Pressable accessibilityRole="button" onPress={() => { setFilter('All'); setTab('Inbox'); }} style={({ pressed }) => [s.textButton, pressed && s.rowPressed]}>{link('View all')}</Pressable></View>
                 {list(recent.slice(0, 4))}
-                {items.length === 0 && loaded && <View style={s.card}><Text style={s.intro}>Your next expense starts the story.</Text><ActionButton label="Explore sample invoices" onPress={loadSamples} secondary disabled={busyOrLoading}/><Text style={s.caption}>Five fictional records to explore the review workflow.</Text></View>}
+                {items.length === 0 && loaded && <View style={s.card}><Text style={s.intro}>Your next expense starts the story.</Text>{SHOW_SAMPLES && <><ActionButton label="Explore sample invoices" onPress={loadSamples} secondary disabled={busyOrLoading}/><Text style={s.caption}>Five fictional records to explore the review workflow.</Text></>}</View>}
               </View>
             </View>
           </>}
@@ -248,7 +285,7 @@ function LedgerDashboard() {
             <Text style={s.intro}>Every record, with its source. Tap an item to correct details or confirm payment.</Text>
             <View style={s.chips}>{(['All', 'Review'] as const).map(value => <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: filter === value }} onPress={() => setFilter(value)} style={({ pressed }) => [s.chip, filter === value && s.chipActive, pressed && s.pressed]}><Text style={filter === value ? s.chipSelected : s.chipText}>{value === 'Review' ? `Needs review (${review.length})` : 'All records'}</Text></Pressable>)}</View>
             {list(filter === 'Review' ? review : recent)}
-            {(filter === 'Review' ? review : recent).length === 0 && empty(filter === 'Review' ? 'All caught up' : 'Your inbox is ready', filter === 'Review' ? 'There are no records waiting for review.' : 'Add a manual expense or explore the sample invoices.')}
+            {(filter === 'Review' ? review : recent).length === 0 && empty(filter === 'Review' ? 'All caught up' : 'Your inbox is ready', filter === 'Review' ? 'There are no records waiting for review.' : 'Add an expense with + or connect Gmail in Settings to import invoices.')}
           </>}
 
           {tab === 'Upcoming' && <>
@@ -264,8 +301,6 @@ function LedgerDashboard() {
             <Text accessibilityRole="header" style={s.title}>Make it yours</Text>
             <GmailConnection onImport={refresh} disabled={busyOrLoading} Button={ActionButton} styles={s} />
             <View style={s.settingSection}><View style={s.settingHeading}><Icon name="device" color={c.ink}/><Text accessibilityRole="header" style={s.settingTitle}>Your Ledger account</Text></View><Text style={s.intro}>{account.session?.user.email}</Text><Text style={s.intro}>Expenses are saved in your account and available across your devices. Signing out of this app keeps your expenses and any connected Gmail tracking.</Text><Text style={s.muted}>Currency: INR · Indian rupees</Text><ActionButton label="Sign out" onPress={() => { void account.signOut().catch(reason => Alert.alert('Could not sign out', reason instanceof Error ? reason.message : 'Please try again.')); }} secondary disabled={busy}/></View>
-            <ActionButton label="Load sample invoices" onPress={loadSamples} secondary disabled={busyOrLoading}/>
-            <Text style={s.caption}>Adds five fictional records for this month. Loading them again will not duplicate them.</Text>
             <ActionButton label="Share records as CSV text" onPress={exportRecords} secondary disabled={busyOrLoading}/>
             <View style={s.deleteSection}>{confirmingDelete
               ? <><Text style={s.intro}>Delete all expenses? This permanently deletes your loaded expenses from your account. Gmail remains connected until you disconnect it.</Text><ActionButton label="Yes, delete all expenses" onPress={() => { setConfirmingDelete(false); void commit([]); }} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
@@ -274,34 +309,58 @@ function LedgerDashboard() {
             <Text style={s.caption}>Ledger · Android MVP · Gmail invoice import</Text>
           </>}
         </ScrollView>
+        </Animated.View>
         {!expanded && navigation}
       </View>
     </View>
 
-    <Modal visible={visible} animationType="none" onRequestClose={() => setVisible(false)}>
-      <KeyboardAvoidingView style={[s.modal, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.formHeader}><Text accessibilityRole="header" style={s.formTitle}>{editing ? 'Review record' : 'New expense'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close expense form" onPress={() => setVisible(false)} style={({ pressed }) => [s.closeButton, pressed && s.rowPressed]}><Icon name="close" color={c.ink}/></Pressable></View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.formContent}>
-          <Text style={s.fieldLabel}>Merchant</Text><TextInput accessibilityLabel="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Adobe" placeholderTextColor={c.muted} {...inputColors} style={s.input}/>
-          <Text style={s.fieldLabel}>Amount · INR</Text><TextInput accessibilityLabel="Amount in rupees" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.muted} {...inputColors} style={[s.input, s.amountInput]}/>
-          <Text style={s.fieldLabel}>{status === 'unpaid' ? 'Due date' : 'Transaction date'} · YYYY-MM-DD</Text><TextInput accessibilityLabel="Date in YYYY-MM-DD format" value={date} onChangeText={setDate} autoCapitalize="none" {...inputColors} style={s.input}/>
-          <Text style={s.fieldLabel}>Category</Text><View style={s.chips}>{categories.map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: category === value }} key={value} onPress={() => setCategory(value)} style={({ pressed }) => [s.chip, category === value && s.chipActive, pressed && s.pressed]}><Text style={category === value ? s.chipSelected : s.chipText}>{value}</Text></Pressable>)}</View>
-          <Text style={s.fieldLabel}>Type</Text><View style={s.chips}>{(['expense', 'refund'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: kind === value }} key={value} onPress={() => setKind(value)} style={({ pressed }) => [s.chip, kind === value && s.chipActive, pressed && s.pressed]}><Text style={kind === value ? s.chipSelected : s.chipText}>{value === 'refund' ? 'Refund' : 'Expense'}</Text></Pressable>)}</View>
-          <Text style={s.fieldLabel}>Payment status</Text><View style={s.chips}>{(['paid', 'unpaid', 'review'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: status === value }} key={value} onPress={() => setStatus(value)} style={({ pressed }) => [s.chip, status === value && s.chipActive, pressed && s.pressed]}><Text style={status === value ? s.chipSelected : s.chipText}>{value === 'review' ? 'Needs review' : value === 'paid' ? 'Paid / received' : 'Unpaid'}</Text></Pressable>)}</View>
-          {editing && <View style={s.source}><Text style={s.fieldLabel}>Source</Text><Text style={s.rowTitle}>{editing.source}</Text><Text style={s.intro}>{editing.note}</Text>{editing.email && <ActionButton label="Open source in Gmail" onPress={() => { void Linking.openURL(editing.email!.sourceUrl).catch(() => Alert.alert('Could not open Gmail', 'Open Gmail and search for the subject shown above.')); }} secondary disabled={false} />}</View>}
-          {!!formError && <Text accessibilityRole="alert" style={s.error}>{formError}</Text>}
-          {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
-          <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={busyOrLoading}/>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Modal>
+    <FlipSheet ref={sheet} visible={visible} flip={flip} onRequestClose={close}>
+      <ExpenseForm editing={editing} items={items} commit={commit} busy={busy} loaded={loaded} storageError={storageError} onClose={close}/>
+    </FlipSheet>
   </View>;
+}
+
+type FormProps = { editing: Expense | null; items: Expense[]; commit: (next: Expense[]) => Promise<boolean>; busy: boolean; loaded: boolean; storageError: string; onClose: () => void };
+
+/** The new / review record form. It mounts each time the sheet opens, starting from the record it was opened on. */
+function ExpenseForm({ editing, items, commit, busy, loaded, storageError, onClose }: FormProps) {
+  const insets = useSafeAreaInsets();
+  const [merchant, setMerchant] = useState(editing?.merchant ?? '');
+  const [amount, setAmount] = useState(editing ? (editing.amount / 100).toFixed(2) : '');
+  const [date, setDate] = useState(editing?.date ?? today());
+  const [category, setCategory] = useState<Expense['category']>(editing?.category ?? 'Other');
+  const [status, setStatus] = useState<Expense['status']>(editing?.status ?? 'paid');
+  const [kind, setKind] = useState<Expense['kind']>(editing?.kind ?? 'expense');
+  const [formError, setFormError] = useState('');
+  const busyOrLoading = !loaded || busy;
+  async function save() {
+    const parsed = parseAmount(amount);
+    if (!merchant.trim() || !parsed || !validDate(date)) { setFormError('Enter a merchant, a positive amount with up to 2 decimals, and a valid YYYY-MM-DD date.'); return; }
+    if (kind === 'refund' && status === 'unpaid') { setFormError('A refund must be received (paid) or awaiting review.'); return; }
+    const item: Expense = { id: editing?.id ?? manualId(), merchant: merchant.trim(), amount: parsed, date, category, status, kind, source: editing?.source ?? 'Manual entry', note: editing?.note ?? '', ...(editing?.email ? { email: editing.email } : {}) };
+    if (await commit(editing ? items.map(old => old.id === editing.id ? item : old) : [...items, item])) onClose();
+  }
+  return <KeyboardAvoidingView style={[s.modal, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={s.formHeader}><Text accessibilityRole="header" style={s.formTitle}>{editing ? 'Review record' : 'New expense'}</Text><Pressable accessibilityRole="button" accessibilityLabel="Close expense form" onPress={onClose} style={({ pressed }) => [s.closeButton, pressed && s.rowPressed]}><Icon name="close" color={c.ink}/></Pressable></View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.formContent}>
+        <Text style={s.fieldLabel}>Merchant</Text><TextInput accessibilityLabel="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Adobe" placeholderTextColor={c.muted} {...inputColors} style={s.input}/>
+        <Text style={s.fieldLabel}>Amount · INR</Text><TextInput accessibilityLabel="Amount in rupees" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.muted} {...inputColors} style={[s.input, s.amountInput]}/>
+        <Text style={s.fieldLabel}>{status === 'unpaid' ? 'Due date' : 'Transaction date'} · YYYY-MM-DD</Text><TextInput accessibilityLabel="Date in YYYY-MM-DD format" value={date} onChangeText={setDate} autoCapitalize="none" {...inputColors} style={s.input}/>
+        <Text style={s.fieldLabel}>Category</Text><View style={s.chips}>{categories.map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: category === value }} key={value} onPress={() => setCategory(value)} style={({ pressed }) => [s.chip, category === value && s.chipActive, pressed && s.pressed]}><Text style={category === value ? s.chipSelected : s.chipText}>{value}</Text></Pressable>)}</View>
+        <Text style={s.fieldLabel}>Type</Text><View style={s.chips}>{(['expense', 'refund'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: kind === value }} key={value} onPress={() => setKind(value)} style={({ pressed }) => [s.chip, kind === value && s.chipActive, pressed && s.pressed]}><Text style={kind === value ? s.chipSelected : s.chipText}>{value === 'refund' ? 'Refund' : 'Expense'}</Text></Pressable>)}</View>
+        <Text style={s.fieldLabel}>Payment status</Text><View style={s.chips}>{(['paid', 'unpaid', 'review'] as const).map(value => <Pressable accessibilityRole="button" accessibilityState={{ selected: status === value }} key={value} onPress={() => setStatus(value)} style={({ pressed }) => [s.chip, status === value && s.chipActive, pressed && s.pressed]}><Text style={status === value ? s.chipSelected : s.chipText}>{value === 'review' ? 'Needs review' : value === 'paid' ? 'Paid / received' : 'Unpaid'}</Text></Pressable>)}</View>
+        {editing && <View style={s.source}><Text style={s.fieldLabel}>Source</Text><Text style={s.rowTitle}>{editing.source}</Text><Text style={s.intro}>{editing.note}</Text>{editing.email && <ActionButton label="Open source in Gmail" onPress={() => { void Linking.openURL(editing.email!.sourceUrl).catch(() => Alert.alert('Could not open Gmail', 'Open Gmail and search for the subject shown above.')); }} secondary disabled={false} />}</View>}
+        {!!formError && <Text accessibilityRole="alert" style={s.error}>{formError}</Text>}
+        {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
+        <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={busyOrLoading}/>
+      </ScrollView>
+    </KeyboardAvoidingView>;
 }
 
 const tabular = { fontVariant: ['tabular-nums'] } as const;
 const s = StyleSheet.create({
   app: { flex: 1, backgroundColor: c.background },
-  shell: { flex: 1 }, shellExpanded: { flexDirection: 'row' }, workspace: { flex: 1, minWidth: 0 },
+  shell: { flex: 1 }, tabPage: { flex: 1 }, shellExpanded: { flexDirection: 'row' }, workspace: { flex: 1, minWidth: 0 },
   header: { height: 56, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: c.border, paddingHorizontal: 16 },
   headerInner: { flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%', maxWidth: 1080, alignSelf: 'center' },
   logo: { fontFamily: font.regular, fontSize: 20, lineHeight: 28, color: c.ink, letterSpacing: -0.4 },
@@ -321,8 +380,8 @@ const s = StyleSheet.create({
   change: { ...type.label, color: c.mutedOnDark }, changeUp: { color: c.increaseOnDark },
   statementRule: { height: 1, backgroundColor: c.outlineOnDark, marginVertical: 16 },
   chartEmpty: { paddingVertical: 24, textAlign: 'center' },
-  range: { flexDirection: 'row', gap: 2, padding: 3, borderWidth: 1, borderColor: c.outlineOnDark, borderRadius: 8, marginTop: 16 },
-  rangeOption: { flex: 1, minHeight: 40, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
+  range: { flexDirection: 'row', gap: 2, padding: 3, borderWidth: 1, borderColor: c.outlineOnDark, borderRadius: 24, marginTop: 16 },
+  rangeOption: { flex: 1, minHeight: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   rangeSelected: { backgroundColor: c.onDark },
   rangeText: { ...type.label, color: c.mutedOnDark }, rangeTextSelected: { fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: c.onButton },
   darkPressed: { backgroundColor: c.outlineOnDark },
@@ -332,7 +391,7 @@ const s = StyleSheet.create({
   card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: 16, padding: 16 },
   cardTitle: { ...type.title, color: c.ink, marginBottom: 12 },
   split: { flexDirection: 'row', alignItems: 'stretch' }, splitStacked: { flexDirection: 'column' },
-  cell: { flex: 1, minWidth: 0, gap: 4, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 4 },
+  cell: { flex: 1, minWidth: 0, gap: 4, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 4 }, spacer: { flexGrow: 1 },
   divider: { width: 1, backgroundColor: c.border, marginHorizontal: 12 }, dividerStacked: { height: 1, backgroundColor: c.border, marginVertical: 12 },
   cellValue: { fontFamily: font.regular, fontSize: 22, lineHeight: 30, color: c.ink, ...tabular },
   inlineAction: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
@@ -353,7 +412,7 @@ const s = StyleSheet.create({
   pillNeutral: { backgroundColor: c.pillNeutral }, onPillNeutral: { color: c.onPillNeutral },
   pillWarning: { backgroundColor: c.pillWarning, borderWidth: 1, borderColor: c.pillWarningBorder, paddingVertical: 1, paddingHorizontal: 7 }, onPillWarning: { color: c.onPillWarning },
   pillUnpaid: { backgroundColor: c.pillUnpaid }, onPillUnpaid: { color: c.onPillUnpaid },
-  button: { minHeight: 48, borderRadius: 6, backgroundColor: c.button, alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 16 }, buttonPressed: { backgroundColor: c.buttonPressed },
+  button: { minHeight: 48, borderRadius: 24, backgroundColor: c.button, alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 16 }, buttonPressed: { backgroundColor: c.buttonPressed },
   secondary: { backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1 },
   buttonText: { ...type.bodyStrong, color: c.onButton }, secondaryText: { color: c.ink }, destructive: { backgroundColor: 'transparent', borderColor: c.error, borderWidth: 1 }, destructiveText: { color: c.error }, pressed: { opacity: 0.72 }, disabled: { opacity: 0.4 },
   dock: { position: 'absolute', left: DOCK_INSET, right: DOCK_INSET, bottom: DOCK_INSET, height: DOCK_HEIGHT, borderRadius: DOCK_HEIGHT / 2, backgroundColor: c.bar, borderWidth: 1, borderColor: c.border, flexDirection: 'row', padding: 6, gap: 4 },
@@ -362,15 +421,16 @@ const s = StyleSheet.create({
   navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, borderRadius: (DOCK_HEIGHT - 12) / 2 }, railItem: { flex: 0, minHeight: 64, borderRadius: 12 },
   dockAddSlot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   dockAdd: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.button, alignItems: 'center', justifyContent: 'center' },
-  railAdd: { minHeight: 48, marginTop: 8, borderRadius: 12, backgroundColor: c.button, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  railAdd: { minHeight: 48, marginTop: 8, borderRadius: 24, backgroundColor: c.button, justifyContent: 'center' },
+  railAddInner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   railAddText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: c.onButton },
   navItemActive: { backgroundColor: c.button }, navPressed: { opacity: 0.7 },
   navText: { fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.mutedOnDark }, navActive: { color: c.onButton, fontFamily: font.medium },
   intro: { ...type.body, color: c.muted },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4, marginBottom: 4 }, chip: { borderRadius: 6, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, paddingHorizontal: 14, paddingVertical: 10, minHeight: 44, justifyContent: 'center' }, chipActive: { backgroundColor: c.button, borderColor: c.button }, chipSelected: { ...type.bodyStrong, color: c.onButton }, chipText: { ...type.body, color: c.muted },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4, marginBottom: 4 }, chip: { borderRadius: 22, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, paddingHorizontal: 14, paddingVertical: 10, minHeight: 44, justifyContent: 'center' }, chipActive: { backgroundColor: c.button, borderColor: c.button }, chipSelected: { ...type.bodyStrong, color: c.onButton }, chipText: { ...type.body, color: c.muted },
   empty: { paddingVertical: 24, alignItems: 'center', gap: 8 }, emptyTitle: { ...type.title, color: c.ink, textAlign: 'center' }, emptyBody: { ...type.body, color: c.muted, textAlign: 'center', maxWidth: 300 }, caption: { ...type.label, color: c.muted, marginVertical: 8 },
   overdue: { ...type.pill, color: c.negative, marginTop: 12 },
   settingSection: { borderBottomWidth: 1, borderColor: c.border, paddingTop: 8, paddingBottom: 24, gap: 8 }, settingHeading: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 4 }, settingTitle: { ...type.title, color: c.ink, flexShrink: 1 }, deleteSection: { marginTop: 24 },
-  modal: { flex: 1, backgroundColor: c.background }, formHeader: { paddingHorizontal: 16, height: 56, borderBottomWidth: 1, borderColor: c.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, formTitle: { ...type.title, color: c.ink, flexShrink: 1 }, closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
-  formContent: { padding: 16, paddingBottom: 48, width: '100%', maxWidth: 620, alignSelf: 'center' }, fieldLabel: { ...type.label, color: c.ink, marginTop: 20, marginBottom: 8 }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1, borderRadius: 6, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48 }, amountInput: { ...numeralStyle(font.light), fontSize: 26, lineHeight: 34, ...tabular }, source: { borderTopWidth: 1, borderColor: c.border, marginTop: 24 }, error: { ...type.body, color: c.error, backgroundColor: c.errorContainer, padding: 14, borderRadius: 6 },
+  modal: { flex: 1, backgroundColor: c.background }, formHeader: { paddingHorizontal: 16, height: 56, borderBottomWidth: 1, borderColor: c.border, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16 }, formTitle: { ...type.title, color: c.ink, flexShrink: 1 }, closeButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
+  formContent: { padding: 16, paddingBottom: 48, width: '100%', maxWidth: 620, alignSelf: 'center' }, fieldLabel: { ...type.label, color: c.ink, marginTop: 20, marginBottom: 8 }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderColor: c.outline, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, minHeight: 48 }, amountInput: { ...numeralStyle(font.light), fontSize: 26, lineHeight: 34, ...tabular }, source: { borderTopWidth: 1, borderColor: c.border, marginTop: 24 }, error: { ...type.body, color: c.error, backgroundColor: c.errorContainer, padding: 14, borderRadius: 16 },
 });
