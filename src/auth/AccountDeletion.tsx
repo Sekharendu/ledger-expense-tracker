@@ -37,8 +37,8 @@ export function AccountDeletion({ disabled = false }: { disabled?: boolean }) {
 }
 
 const s = StyleSheet.create({
-  outline: { borderWidth: 1, borderColor: c.error, borderRadius: 12, padding: 16, minHeight: 52, alignItems: 'center', marginTop: 16 }, deleteText: { ...type.body, color: c.error, fontFamily: font.medium },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }, modalScroll: { flexGrow: 1, justifyContent: 'center', padding: 24 }, dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: c.background, borderWidth: 1, borderColor: c.border, borderRadius: 20, padding: 24, gap: 18 },
-  heading: { ...type.title, color: c.ink }, body: { ...type.body, color: c.ink }, label: { ...type.label, color: c.muted }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, borderRadius: 10, padding: 14 },
-  error: { ...type.body, color: c.error }, deleteButton: { minHeight: 52, borderRadius: 12, backgroundColor: c.error, padding: 16, alignItems: 'center' }, deleteButtonText: { ...type.body, color: c.onPrimary, fontFamily: font.medium }, cancel: { minHeight: 48, alignItems: 'center', justifyContent: 'center' }, pressed: { opacity: 0.8 }, disabled: { opacity: 0.45 },
+  outline: { borderWidth: 1, borderColor: c.danger, borderRadius: 999, padding: 16, minHeight: 52, alignItems: 'center' }, deleteText: { ...type.body, color: c.danger, fontFamily: font.medium },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }, modalScroll: { flexGrow: 1, justifyContent: 'center', padding: 24 }, dialog: { width: '100%', maxWidth: 480, alignSelf: 'center', backgroundColor: c.background, borderWidth: 1, borderColor: c.border, borderRadius: 16, padding: 24, gap: 18 },
+  heading: { ...type.title, color: c.ink }, body: { ...type.body, color: c.ink }, label: { ...type.label, color: c.muted }, input: { ...type.body, color: c.ink, backgroundColor: c.surface, borderWidth: 1, borderColor: c.outline, borderRadius: 12, padding: 14 },
+  error: { ...type.body, color: c.error }, deleteButton: { minHeight: 52, borderRadius: 999, backgroundColor: c.danger, padding: 16, alignItems: 'center' }, deleteButtonText: { ...type.body, color: c.onDanger, fontFamily: font.medium }, cancel: { minHeight: 48, alignItems: 'center', justifyContent: 'center' }, pressed: { opacity: 0.8 }, disabled: { opacity: 0.45 },
 });

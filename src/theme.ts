@@ -25,13 +25,18 @@ export const colors = {
   outlineOnDark: '#404040',
   barOnDark: '#5C5C5C',
   baselineOnDark: '#4A4A4A',
-  increaseOnDark: '#FAFAFA',
+  // The one place hue carries meaning: the month-on-month line. Spending more is red, spending less is green.
+  increaseOnDark: '#F87171',
+  decreaseOnDark: '#4ADE80',
   negative: '#FAFAFA',
+  // Red as a signal only: an overdue bill and the actions that delete data.
+  danger: '#F87171', onDanger: '#0A0A0A',
   compare: '#525252',
   grid: '#262626',
   pillNeutral: '#262626', onPillNeutral: '#D4D4D4',
   pillWarning: 'transparent', pillWarningBorder: '#525252', onPillWarning: '#D4D4D4',
-  pillUnpaid: '#FFFFFF', onPillUnpaid: '#0A0A0A',
+  // Unpaid is an outline like Needs review, with a brighter edge so the two stay apart.
+  pillUnpaid: 'transparent', pillUnpaidBorder: '#A3A3A3', onPillUnpaid: '#FAFAFA',
   error: '#FAFAFA',
   errorContainer: '#262626',
 } as const;
@@ -46,10 +51,13 @@ export const font = {
 } as const;
 
 export const type = {
-  figure: { fontFamily: font.light, fontSize: 36, lineHeight: 44, letterSpacing: -0.8 },
+  // Headline money: one size and weight everywhere it appears.
+  figure: { fontFamily: font.bold, fontSize: 36, lineHeight: 44, letterSpacing: -0.8 },
   display: { fontFamily: font.light, fontSize: 36, lineHeight: 44, letterSpacing: -0.8 },
   headline: { fontFamily: font.light, fontSize: 24, lineHeight: 32, letterSpacing: -0.3 },
   title: { fontFamily: font.regular, fontSize: 16, lineHeight: 24 },
+  // Section headers: a step heavier than the rows under them, so they read as labels without shouting.
+  section: { fontFamily: font.medium, fontSize: 17, lineHeight: 24, letterSpacing: -0.1 },
   body: { fontFamily: font.light, fontSize: 15, lineHeight: 22 },
   bodyStrong: { fontFamily: font.regular, fontSize: 15, lineHeight: 22 },
   label: { fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
