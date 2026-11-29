@@ -10,6 +10,8 @@ export type EmailEvidence = {
   sender: string;
   sourceUrl: string;
   invoiceNumber?: string;
+  /** Which label the number followed. An invoice and a receipt for one payment carry different numbers. */
+  invoiceLabel?: 'invoice' | 'receipt';
   invoiceKey?: string;
   suggestedStatus: 'paid' | 'unpaid' | 'review';
   confidence: 'high' | 'medium';
@@ -56,6 +58,7 @@ export function isEmailEvidence(value: unknown): value is EmailEvidence {
     Number.isSafeInteger(evidence.originalAmount) && evidence.originalAmount > 0 &&
     (evidence.invoiceKey === undefined || typeof evidence.invoiceKey === 'string') &&
     (evidence.invoiceNumber === undefined || typeof evidence.invoiceNumber === 'string') &&
+    (evidence.invoiceLabel === undefined || ['invoice', 'receipt'].includes(evidence.invoiceLabel)) &&
     (evidence.attachment === undefined || typeof evidence.attachment === 'string') &&
     (evidence.paymentSource === undefined || ['email', 'attachment'].includes(evidence.paymentSource)) &&
     (evidence.payment === undefined || isPayment(evidence.payment));

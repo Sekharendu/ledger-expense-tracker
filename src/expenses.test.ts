@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isExpense, mergeExpenses, parseAmount, sampleExpenses, summarize, toCsv, validDate } from './expenses.ts';
+import { isExpense, mergeExpenses, parseAmount, possibleDuplicates, sampleExpenses, summarize, toCsv, validDate, type Expense } from './expenses.ts';
+import type { EmailEvidence } from './email/types.ts';
 
 test('only confirmed expenses and refunds contribute to monthly spending', () => {
   const items = sampleExpenses(new Date('2026-11-15T12:00:00'));
@@ -34,4 +35,44 @@ test('CSV protects formula cells and escapes quotes and delimiters', () => {
   const csv = toCsv([item]);
   assert.ok(csv.includes('"\'=SUM(1,2)"'));
   assert.ok(csv.includes('"Receipt ""quoted"""'));
+});
+
+test('possible duplicates: same merchant, amount and kind within three days', () => {
+  const base: Expense = { id: 'a', merchant: 'Amazon', amount: 249900, date: '2026-11-09', category: 'Shopping', status: 'paid', kind: 'expense', source: 'Manual entry', note: '' };
+  const items: Expense[] = [
+    base,
+    { ...base, id: 'b', merchant: 'amazon.in', date: '2026-11-11', source: 'Gmail' },
+    { ...base, id: 'c', date: '2026-11-20' }, // too far apart
+    { ...base, id: 'd', amount: 249800 }, // different amount
+    { ...base, id: 'e', kind: 'refund' }, // a refund is not a repeat of the purchase
+    { ...base, id: 'f', merchant: 'Swiggy' },
+  ];
+  const found = possibleDuplicates(items);
+  assert.deepEqual([...found.keys()].sort(), ['a', 'b']);
+  assert.deepEqual(found.get('a')?.map(item => item.id), ['b']);
+  // "Keep both" on either record clears the pair.
+  const kept = items.map(item => item.id === 'b' ? { ...item, notDuplicateOf: ['a'] } : item);
+  assert.equal(possibleDuplicates(kept).size, 0);
+  assert.ok(isExpense({ ...base, notDuplicateOf: ['b'] }));
+  assert.ok(!isExpense({ ...base, notDuplicateOf: [1] }));
+});
+
+test('possible duplicates: invoice numbers settle it only for one sender and one kind of document', () => {
+  const email = (sender: string, invoiceNumber: string, invoiceLabel: 'invoice' | 'receipt'): EmailEvidence => ({
+    provider: 'gmail', accountKey: 'acct', messageId: `${sender}-${invoiceNumber}`, threadId: 't', subject: 'Receipt', sender,
+    sourceUrl: 'https://mail.google.com/mail/u/0/#all/m', suggestedStatus: 'paid', confidence: 'high', originalAmount: 42700,
+    invoiceNumber, invoiceLabel, invoiceKey: `acct:${sender}:${invoiceNumber.toLowerCase()}`,
+  });
+  const base: Expense = { id: 'x', merchant: 'Corner Shop', amount: 42700, date: '2026-11-09', category: 'Food', status: 'paid', kind: 'expense', source: 'Gmail', note: '' };
+  const pair = (one: EmailEvidence, two: EmailEvidence) => possibleDuplicates([{ ...base, id: 'p', email: one }, { ...base, id: 'q', date: '2026-11-11', email: two }]).size > 0;
+  // Two receipts from the shop with different numbers: two purchases.
+  assert.equal(pair(email('shop@x.in', 'R-101', 'receipt'), email('shop@x.in', 'R-102', 'receipt')), false);
+  // An invoice and a receipt for one payment carry different numbers: still flagged.
+  assert.equal(pair(email('shop@x.in', 'INV-7', 'invoice'), email('shop@x.in', 'R-101', 'receipt')), true);
+  // Different senders number things independently: still flagged.
+  assert.equal(pair(email('shop@x.in', 'R-101', 'receipt'), email('pay@gateway.in', 'R-555', 'receipt')), true);
+  // A record without a number (typed in by hand) is compared on merchant, amount and date alone.
+  assert.equal(possibleDuplicates([{ ...base, id: 'p', email: email('shop@x.in', 'R-101', 'receipt') }, { ...base, id: 'm', source: 'Manual entry' }]).size, 2);
+  assert.ok(isExpense({ ...base, email: email('shop@x.in', 'R-101', 'receipt') }));
+  assert.ok(!isExpense({ ...base, email: { ...email('shop@x.in', 'R-101', 'receipt'), invoiceLabel: 'order' as 'invoice' } }));
 });

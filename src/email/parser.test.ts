@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeEmailExpenses, parseBillingMessage, type BillingMessage } from './parser.ts';
+import { forwardedSender, mergeEmailExpenses, parseBillingMessage, type BillingMessage } from './parser.ts';
 
 const message = (text: string, extras: Partial<BillingMessage> = {}): BillingMessage => ({
   id: 'message-1', accountKey: 'account-1', threadId: 'thread-1', subject: 'Your invoice',
@@ -16,6 +16,7 @@ test('extracts INR total over line items, a reference, date and provenance', () 
   assert.equal(expense.status, 'paid');
   assert.equal(expense.email.suggestedStatus, 'paid');
   assert.equal(expense.email.invoiceNumber, 'INV-123');
+  assert.equal(expense.email.invoiceLabel, 'invoice');
   assert.equal(expense.email.messageId, 'message-1');
   assert.ok(expense.email.sourceUrl.startsWith('https://mail.google.com/'));
 });
@@ -138,8 +139,8 @@ test('automatic paid status needs payment evidence and a document date', () => {
 });
 
 test('body payment evidence transfers only to an attachment with the same invoice and amount', () => {
-  const body = 'Invoice No: TEST-LINKED\nPayment date: 2026-11-12\nTotal INR 100.00\nPayment received';
-  const pdf = 'Invoice No: TEST-LINKED\nInvoice date: 2026-11-10\nGrand Total INR 100.00';
+  const body = 'Invoice No: TEST-0042\nPayment date: 2026-11-12\nTotal INR 100.00\nPayment received';
+  const pdf = 'Invoice No: TEST-0042\nInvoice date: 2026-11-10\nGrand Total INR 100.00';
   const result = parseBillingMessage(message('', { documents: [{ text: body }, { text: pdf, filename: 'invoice.pdf' }] }));
   assert.equal(result.expenses.length, 1);
   assert.equal(result.expenses[0].status, 'paid');
@@ -170,4 +171,28 @@ test('unpaid bills use the due date, then the printed issue date, before the rec
   const partial = parseBillingMessage(message('Tax Invoice\nInvoice Date: 08 Nov 2026\nGrand Total INR 18,000.00\nAmount Paid INR 12,000.00\nBalance Due INR 6,000.00')).expenses[0];
   assert.equal(partial.date, '2026-11-08');
   assert.equal(partial.status, 'review');
+});
+
+test('a forwarded invoice takes its merchant from the original sender, not the person who forwarded it', () => {
+  const body = 'Hi,\n\n---------- Forwarded message ---------\nFrom: *X Corp* <receipts@x.com>\nDate: Fri, 14 Nov 2026\nSubject: Your receipt from X #2144-2516-2529\nTo: Me <me@gmail.com>\n\nReceipt number: 2144-2516-2529\nDate paid: 2026-11-14\nAmount paid INR 427.00\nPayment successful';
+  const result = parseBillingMessage(message(body, { subject: 'Fwd: Your receipt from X #2144-2516-2529', from: 'Sekharendu Dey <me@gmail.com>' }));
+  assert.equal(result.expenses.length, 1);
+  assert.equal(result.expenses[0].merchant, 'X Corp');
+  assert.match(result.expenses[0].email!.invoiceKey!, /receipts@x\.com/);
+  // Apple Mail and Outlook forwards, and an address with no name.
+  assert.equal(forwardedSender('Fwd: Bill', [{ text: 'Begin forwarded message:\n\nFrom: Airtel <ebill@airtel.com>\nSubject: Bill' }]), 'Airtel <ebill@airtel.com>');
+  assert.equal(forwardedSender('FW: Invoice', [{ text: '-----Original Message-----\nFrom: Adobe [mailto:mail@adobe.com]\nSent: Monday' }]), 'Adobe <mail@adobe.com>');
+  assert.equal(forwardedSender('Fwd: Order', [{ text: 'From: orders@swiggy.in\nOrder summary' }]), 'orders@swiggy.in');
+  // A normal email keeps its own sender.
+  assert.equal(forwardedSender('Your invoice', [{ text: 'From: someone quoted in the body' }]), null);
+  assert.equal(parseBillingMessage(message('Invoice date: 2026-11-21\nGrand Total INR 1,180.50\nPayment successful')).expenses[0].merchant, 'Example Store');
+});
+
+test('an invoice reference must contain a digit, and records which label it followed', () => {
+  const junk = parseBillingMessage(message('Receipt ID: see below\nTotal paid INR 427.00\nPayment successful\nDate: 2026-11-21'));
+  assert.equal(junk.expenses[0].email.invoiceNumber, undefined);
+  assert.equal(junk.expenses[0].email.invoiceKey, undefined);
+  const receipt = parseBillingMessage(message('Receipt number: R-2041\nTotal paid INR 427.00\nPayment successful\nDate: 2026-11-21'));
+  assert.equal(receipt.expenses[0].email.invoiceNumber, 'R-2041');
+  assert.equal(receipt.expenses[0].email.invoiceLabel, 'receipt');
 });

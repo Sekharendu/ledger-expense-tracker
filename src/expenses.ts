@@ -7,7 +7,53 @@ export type Expense = {
   category: Category; status: 'paid' | 'unpaid' | 'review';
   kind: 'expense' | 'refund'; source: string; note: string;
   email?: EmailEvidence;
+  /** Records the person said are not duplicates of this one ("Keep both"). */
+  notDuplicateOf?: string[];
 };
+
+// Two records within this many days of each other, for the same merchant, amount and kind, look like one payment recorded twice.
+const DUPLICATE_DAYS = 3;
+const merchantKey = (merchant: string) => merchant.toLowerCase().replace(/[^a-z0-9]/g, '');
+const sameMerchant = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
+const daysApart = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+// invoiceKey is "account:sender:number"; without the number it names the account and sender.
+const invoiceSender = (email: EmailEvidence) => email.invoiceKey && email.invoiceNumber ? email.invoiceKey.slice(0, -(email.invoiceNumber.length + 1)) : undefined;
+/**
+ * A sender numbers its invoices (or its receipts) uniquely, so two invoices from one sender with
+ * different numbers are two bills. Numbers aren't compared across senders, or between an invoice
+ * and a receipt: those can be two documents for one payment.
+ */
+function separateBills(a: Expense, b: Expense) {
+  const x = a.email, y = b.email;
+  if (!x?.invoiceNumber || !y?.invoiceNumber || !x.invoiceLabel || x.invoiceLabel !== y.invoiceLabel) return false;
+  const sender = invoiceSender(x);
+  return sender !== undefined && sender === invoiceSender(y) && x.invoiceNumber.toLowerCase() !== y.invoiceNumber.toLowerCase();
+}
+
+/**
+ * Likely duplicates: for each flagged record, the other records it may repeat. Exact repeats of one
+ * email are already stopped at import; this catches the rest, such as an order confirmation and its
+ * invoice, or a bill typed in by hand and then imported from Gmail. A pair the person kept is skipped,
+ * and so are two invoices (or two receipts) from one sender with different numbers.
+ */
+export function possibleDuplicates(items: Expense[]): Map<string, Expense[]> {
+  const groups = new Map<string, Expense[]>();
+  for (const item of items) {
+    const key = `${item.kind}:${item.amount}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const found = new Map<string, Expense[]>();
+  const add = (item: Expense, other: Expense) => found.set(item.id, [...(found.get(item.id) ?? []), other]);
+  for (const group of groups.values()) {
+    for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
+      const a = group[i], b = group[j];
+      if (a.id === b.id || a.notDuplicateOf?.includes(b.id) || b.notDuplicateOf?.includes(a.id)) continue;
+      if (!sameMerchant(merchantKey(a.merchant), merchantKey(b.merchant)) || daysApart(a.date, b.date) > DUPLICATE_DAYS || separateBills(a, b)) continue;
+      add(a, b); add(b, a);
+    }
+  }
+  return found;
+}
 
 export function validDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
@@ -50,7 +96,7 @@ export function sampleExpenses(now = new Date()): Expense[] {
 export function isExpense(value: unknown): value is Expense {
   if (!value || typeof value !== 'object') return false;
   const item = value as Expense;
-  return typeof item.id === 'string' && typeof item.merchant === 'string' && item.merchant.trim().length > 0 && Number.isSafeInteger(item.amount) && item.amount > 0 && typeof item.date === 'string' && validDate(item.date) && categories.includes(item.category) && ['paid', 'unpaid', 'review'].includes(item.status) && ['expense', 'refund'].includes(item.kind) && !(item.kind === 'refund' && item.status === 'unpaid') && typeof item.source === 'string' && typeof item.note === 'string' && (item.email === undefined || isEmailEvidence(item.email));
+  return typeof item.id === 'string' && typeof item.merchant === 'string' && item.merchant.trim().length > 0 && Number.isSafeInteger(item.amount) && item.amount > 0 && typeof item.date === 'string' && validDate(item.date) && categories.includes(item.category) && ['paid', 'unpaid', 'review'].includes(item.status) && ['expense', 'refund'].includes(item.kind) && !(item.kind === 'refund' && item.status === 'unpaid') && typeof item.source === 'string' && typeof item.note === 'string' && (item.email === undefined || isEmailEvidence(item.email)) && (item.notDuplicateOf === undefined || (Array.isArray(item.notDuplicateOf) && item.notDuplicateOf.every(id => typeof id === 'string')));
 }
 
 export function toCsv(items: Expense[]) {

@@ -94,12 +94,34 @@ function categorize(text: string): Category {
   return 'Other';
 }
 
+const FORWARD_MARKER = /-{2,}\s*Forwarded message\s*-{2,}|Begin forwarded message:|-{2,}\s*Original Message\s*-{2,}/i;
+
+/**
+ * The original sender of a forwarded email. A forward's From header is the person who forwarded it
+ * (usually the account owner), so the merchant has to come from the "From:" line the forward quotes.
+ * Handles Gmail, Apple Mail and Outlook forwards, including "*Name* <a@b>" and "Name [mailto:a@b]".
+ */
+export function forwardedSender(subject: string, documents: BillingDocument[]): string | null {
+  const looksForwarded = /^\s*(?:fwd?|fw)\s*:/i.test(subject);
+  for (const { text } of documents) {
+    const marker = text.search(FORWARD_MARKER);
+    if (marker < 0 && !looksForwarded) continue;
+    const quoted = text.slice(Math.max(marker, 0)).match(/^[ \t>*]*From:[ \t]*(.+)$/im)?.[1];
+    if (!quoted) continue;
+    const line = quoted.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\*/g, '').replace(/\[mailto:([^\]]+)\]/i, '<$1>').trim();
+    if (line) return line;
+  }
+  return null;
+}
+
 export function parseBillingMessage(message: BillingMessage): { expenses: EmailExpense[]; reasons: string[] } {
   const expenses: EmailExpense[] = [];
   const reasons: string[] = [];
-  const senderAddress = message.from.match(/<?([^\s<>]+@[^\s<>]+)>?/)?.[1]?.toLowerCase() ?? '';
-  const senderName = message.from.replace(/<[^>]*>/g, '').replace(/^"|"$/g, '').trim();
-  const merchant = (senderName && !senderName.includes('@') ? senderName : senderAddress.split('@')[1] || message.from || 'Unknown merchant').slice(0, 150);
+  // For a forward, the merchant (and the invoice's identity) belong to the email that was forwarded.
+  const from = forwardedSender(message.subject, message.documents) ?? message.from;
+  const senderAddress = from.match(/<?([^\s<>]+@[^\s<>]+)>?/)?.[1]?.toLowerCase() ?? '';
+  const senderName = from.replace(/<[^>]*>/g, '').replace(/^"|"$/g, '').trim();
+  const merchant = (senderName && !senderName.includes('@') ? senderName : senderAddress.split('@')[1] || from || 'Unknown merchant').slice(0, 150);
   for (const [index, document] of message.documents.entries()) {
     const text = document.text.normalize('NFKC').replace(/\u00a0/g, ' ');
     const content = `${message.subject}\n${text}`;
@@ -114,13 +136,16 @@ export function parseBillingMessage(message: BillingMessage): { expenses: EmailE
     const extractedDate = extractDate(text, suggestedStatus, message.receivedAt);
     if (!validDate(extractedDate.date)) { reasons.push('No usable transaction date.'); continue; }
     const automaticPaid = kind === 'expense' && payment.confirmed && payment.status === 'paid' && !extractedDate.inferred;
-    const invoiceNumber = text.match(/\b(?:invoice|receipt)\s*(?:number|no\.?|#|id)\s*[:#-]?\s*([A-Za-z0-9][A-Za-z0-9/_-]{2,79})/i)?.[1];
+    // The reference must contain a digit, so "Receipt ID: see below" doesn't read as invoice "see".
+    const reference = text.match(/\b(invoice|receipt)\s*(?:number|no\.?|#|id)\s*[:#-]?\s*(?=[A-Za-z0-9/_-]*\d)([A-Za-z0-9][A-Za-z0-9/_-]{2,79})/i);
+    const invoiceNumber = reference?.[2];
+    const invoiceLabel = reference ? reference[1].toLowerCase() as 'invoice' | 'receipt' : undefined;
     const invoiceKey = kind === 'expense' && invoiceNumber && senderAddress ? `${message.accountKey}:${senderAddress}:${invoiceNumber.toLowerCase()}` : undefined;
     const evidence: EmailEvidence = {
       provider: 'gmail', accountKey: message.accountKey, messageId: message.id,
       threadId: message.threadId ?? message.id, subject: message.subject.slice(0, 250), sender: message.from.slice(0, 250),
       sourceUrl: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(message.id)}`,
-      invoiceNumber, invoiceKey, suggestedStatus,
+      invoiceNumber, invoiceLabel, invoiceKey, suggestedStatus,
       payment, paymentSource: document.filename ? 'attachment' : 'email',
       confidence: suggestedStatus !== 'review' && !extractedDate.inferred && !result.currencyFromContext ? 'high' : 'medium',
       originalAmount: result.amount,
