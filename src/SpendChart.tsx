@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Line, Rect, Text as SvgText, TSpan } from 'react-native-svg';
 import { colors as c, font } from './theme';
@@ -16,7 +16,7 @@ type Props = {
 };
 
 const HEIGHT = 160, LEFT = 36, TOP = 8, BOTTOM = 22;
-const BOX_WIDTH = 140, GAP = 10;
+const BOX_WIDTH = 140, GAP = 10, AXIS_LABEL = 40;
 const svgNumber = numeralStyle(font.regular);
 
 /** Chart labels: words in DM Sans, numbers in the system face, same as the rest of the app. */
@@ -27,7 +27,8 @@ function label(text: string) {
 }
 
 /** Net spending per day as bars, drawn for the dark statement box. Refund-heavy days dip below ₹0. */
-export function SpendChart({ days, values, range, monthShort, selected, onSelect, describe, detail, onTouchInside }: Props) {
+// Memoised: the dashboard hands it stable props, so it redraws only when its days, values or selection change.
+export const SpendChart = memo(function SpendChart({ days, values, range, monthShort, selected, onSelect, describe, detail, onTouchInside }: Props) {
   const [width, setWidth] = useState(0);
   const [boxHeight, setBoxHeight] = useState(80);
   const present = values.filter((value): value is number => value !== null);
@@ -77,14 +78,19 @@ export function SpendChart({ days, values, range, monthShort, selected, onSelect
           const from = y(Math.max(amount, 0)), to = y(Math.min(amount, 0));
           return <Rect key={d} x={x} y={from} width={barWidth} height={Math.max(to - from, 2)} rx={2} fill={d === selected ? c.primary : c.barOnDark} />;
         })}
+      </Svg>
+      {/* Day labels are plain text, not SVG: Android's SVG text mismeasures the number-plus-month runs and pushed the last one ("30 Nov") past the right edge. */}
+      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: BOTTOM }}>
         {labelled.map((d, i, all) => {
           const at = days.indexOf(d);
           const anchor = edge(d, i, all) ? (i === 0 ? 'start' : 'end') : 'middle';
-          const x = anchor === 'start' ? Math.max(LEFT, centre(at) - slot / 2) : anchor === 'end' ? width : centre(at);
-          return <SvgText key={d} x={x} y={HEIGHT - 4} fontSize={11} fontFamily={font.regular} textAnchor={anchor}
-            fill={d === selected ? c.onDark : c.mutedOnDark}>{label(edge(d, i, all) ? `${d} ${monthShort}` : `${d}`)}</SvgText>;
+          const place = anchor === 'start' ? { left: Math.max(LEFT, centre(at) - slot / 2) }
+            : anchor === 'end' ? { right: 0, textAlign: 'right' as const }
+            : { left: centre(at) - AXIS_LABEL / 2, width: AXIS_LABEL, textAlign: 'center' as const };
+          return <Text key={d} numberOfLines={1} style={[s.axis, place, d === selected && s.axisSelected]}>
+            {edge(d, i, all) ? `${d} ${monthShort}` : `${d}`}</Text>;
         })}
-      </Svg>
+      </View>
       {/* One tap target per day, over the full plot height, so thin bars and empty days are still easy to hit. Tapping the open day again closes it. */}
       <View style={{ position: 'absolute', left: LEFT, top: 0, right: 0, height: HEIGHT, flexDirection: 'row' }}>
         {days.map((d, i) => <Pressable key={d} disabled={values[i] === null} onPress={() => onSelect(d === selected ? null : d)}
@@ -100,12 +106,14 @@ export function SpendChart({ days, values, range, monthShort, selected, onSelect
       </View>}
     </>}
   </View>;
-}
+});
 
 const s = StyleSheet.create({
   box: { position: 'absolute', width: BOX_WIDTH, backgroundColor: c.background, borderWidth: 1, borderColor: '#3A3A3A', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, elevation: 6, shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 12, shadowOffset: { width: 0, height: 8 } },
   title: { fontFamily: font.medium, fontSize: 12, lineHeight: 16, color: c.onDark, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: c.panel },
   amount: { fontFamily: font.bold, fontSize: 19, lineHeight: 24, color: c.onDark, marginTop: 5, fontVariant: ['tabular-nums'] },
   count: { fontFamily: font.regular, fontSize: 12, lineHeight: 16, color: c.mutedOnDark, marginTop: 1 },
+  axis: { position: 'absolute', bottom: 0, fontFamily: font.regular, fontSize: 11, lineHeight: 15, color: c.mutedOnDark },
+  axisSelected: { color: c.onDark },
   pointer: { position: 'absolute', bottom: -6, width: 11, height: 11, backgroundColor: c.background, borderRightWidth: 1, borderBottomWidth: 1, borderColor: '#3A3A3A', transform: [{ rotate: '45deg' }] },
 });
