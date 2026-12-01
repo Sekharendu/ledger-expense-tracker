@@ -50,3 +50,6 @@ yarn-error.*
 
 # design working files
 .taste-skill/
+
+# personal learning notes
+LEARNING_NOTES.md
