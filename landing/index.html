@@ -19,7 +19,8 @@
     --ink: #FAFAFA;
     --muted: #A3A3A3;
     --faint: #6B6B6B;
-    --pad: clamp(20px, 5.6vw, 80px);
+    /* Side margin; on screens wider than 1440px it grows so content stays 1280px wide and centred. */
+    --pad: max(clamp(20px, 5.6vw, 80px), calc((100vw - 1280px) / 2));
     --section: clamp(88px, 9.7vw, 140px);
   }
   *, *::before, *::after { box-sizing: border-box; }
@@ -64,7 +65,7 @@
 
   /* Hero */
   .hero { display: flex; align-items: center; gap: 40px; padding: 56px var(--pad) 0; }
-  .hero-text { flex: 0 1 640px; display: flex; flex-direction: column; gap: 32px; padding-bottom: 80px; }
+  .hero-text { flex: 1.15 1 0; max-width: 640px; display: flex; flex-direction: column; gap: 32px; padding-bottom: 80px; }
   .pill {
     align-self: flex-start; display: inline-flex; align-items: center; gap: 8px;
     border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
@@ -74,11 +75,12 @@
   h1 { font-size: clamp(48px, 6vw, 86px); font-weight: 300; letter-spacing: -0.047em; line-height: 0.98; }
   .lede { font-size: clamp(17px, 1.4vw, 20px); font-weight: 300; line-height: 1.5; color: var(--muted); max-width: 560px; }
   .ctas { display: flex; align-items: center; flex-wrap: wrap; gap: 20px 28px; }
-  .hero-phones { position: relative; flex: 1 1 0; height: 720px; min-width: 0; }
   .phone { border-radius: 14.3% / 6.8%; box-shadow: 0 40px 80px #00000099; }
-  .hero-phones .phone { position: absolute; width: 320px; }
-  .hero-phones .p1 { left: 0; top: 20px; z-index: 1; }
-  .hero-phones .p2 { left: 272px; top: 92px; z-index: 2; }
+  /* The two phones scale with their column and end exactly at the right margin. */
+  .hero-phones { position: relative; flex: 1 1 0; min-width: 0; max-width: 592px; margin-left: auto; aspect-ratio: 592 / 720; }
+  .hero-phones .phone { position: absolute; width: 54.05%; }
+  .hero-phones .p1 { left: 0; top: 2.78%; z-index: 1; }
+  .hero-phones .p2 { right: 0; top: 12.78%; z-index: 2; }
 
   /* Facts */
   .facts { padding: 0 var(--pad); }
@@ -170,9 +172,6 @@
 
   /* Tablet */
   @media (max-width: 1180px) {
-    .hero-phones { height: 600px; }
-    .hero-phones .phone { width: 260px; }
-    .hero-phones .p2 { left: 200px; top: 70px; }
     .review-panel { gap: 56px; padding: 0 56px; }
     .upcoming { gap: 56px; }
   }
@@ -183,14 +182,14 @@
     .nav-links { display: none; }
     .btn-sm { padding: 10px 14px; font-size: 14px; }
     .hero { flex-direction: column; align-items: stretch; gap: 24px; padding-top: 24px; }
-    .hero-text { flex: none; gap: 24px; padding-bottom: 0; }
+    .hero-text { flex: none; max-width: none; gap: 24px; padding-bottom: 0; }
     .ctas { flex-direction: column; align-items: stretch; gap: 20px; }
     .ctas .btn { justify-content: center; }
     .ctas .link-arrow { align-self: center; }
-    .hero-phones { flex: none; height: 560px; width: 100%; max-width: 420px; margin: 16px auto 0; }
-    .hero-phones .phone { width: 62%; max-width: 250px; }
-    .hero-phones .p1 { left: 0; top: 16px; }
-    .hero-phones .p2 { left: auto; right: 0; top: 80px; }
+    .hero-phones { flex: none; width: 100%; max-width: 420px; aspect-ratio: 420 / 560; margin: 16px auto 0; }
+    .hero-phones .phone { width: 62%; }
+    .hero-phones .p1 { top: 2.86%; }
+    .hero-phones .p2 { top: 14.29%; }
     .facts-row { grid-template-columns: 1fr; gap: 28px; padding: 32px 0; }
     .gmail { gap: 40px; }
     .gmail-head { flex-direction: column; align-items: flex-start; gap: 20px; }
@@ -200,7 +199,6 @@
     .flow-arrow .icon { transform: rotate(90deg); font-size: 22px; }
     .rules, .columns { grid-template-columns: 1fr; gap: 24px; }
     .columns { gap: 32px; }
-    .review { padding: 0 12px; }
     .review-panel { flex-direction: column-reverse; align-items: stretch; height: auto; gap: 40px; padding: 40px 16px 0; border-radius: 24px; }
     .well { flex: none; height: 540px; padding-top: 0; overflow: hidden; display: flex; justify-content: center; }
     .well .phone { width: 300px; }
@@ -213,6 +211,7 @@
   }
   @media (max-width: 380px) {
     .nav-cta-text { display: none; }
+    .btn { white-space: normal; text-align: center; }
   }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>

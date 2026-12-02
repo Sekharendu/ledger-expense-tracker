@@ -5,8 +5,10 @@
   --ink: #FAFAFA;
   --muted: #A3A3A3;
   --faint: #6B6B6B;
-  --pad: clamp(20px, 5.6vw, 80px);
+  /* Same side margin as the home page, so the headers line up. */
+  --pad: max(clamp(20px, 5.6vw, 80px), calc((100vw - 1280px) / 2));
 }
+main { --pad: clamp(20px, 5.6vw, 80px); }
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
