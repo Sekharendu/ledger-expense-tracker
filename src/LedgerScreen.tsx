@@ -428,6 +428,11 @@ function ExpenseForm({ editing, items, duplicateOf, commit, busy, loaded, storag
         {!!formError && <Text accessibilityRole="alert" style={s.error}>{formError}</Text>}
         {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
         <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={busyOrLoading}/>
+        {editing && duplicateOf.length === 0 && <View style={s.deleteSection}>
+          {confirmingDelete
+            ? <><Text accessibilityRole="alert" style={s.intro}>Delete this record? This can’t be undone.</Text><ActionButton label="Yes, delete this record" onPress={remove} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
+            : <ActionButton label="Delete record" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/>}
+        </View>}
       </ScrollView>
     </KeyboardAvoidingView>;
 }
