@@ -196,3 +196,16 @@ test('an invoice reference must contain a digit, and records which label it foll
   assert.equal(receipt.expenses[0].email.invoiceNumber, 'R-2041');
   assert.equal(receipt.expenses[0].email.invoiceLabel, 'receipt');
 });
+test('total labels may carry a bracketed note, quantities are not currency amounts, and "Date paid" is the payment date', () => {
+  const aud = parseBillingMessage(message('Tax invoice CB-118\nDate: 26/11/2026\n\nGroup lesson x2       A$130.00\nTotal (incl. GST)     A$130.00\n\nPaid in full.')).expenses;
+  assert.equal(aud.length, 1);
+  assert.equal(aud[0].email.currency, 'AUD');
+  assert.equal(aud[0].email.originalAmount, 13000);
+  const usd = parseBillingMessage(message('Receipt #NW-48213\nDate paid: November 27, 2026\n\nPro plan      $49.00\nTotal         $49.00\nAmount paid   $49.00', { receivedAt: '2026-12-01T10:00:00Z' })).expenses;
+  assert.equal(usd[0].date, '2026-11-27');
+});
+
+test('a kitchen or cafe is food even when its name says "cloud"', () => {
+  const [expense] = parseBillingMessage(message('Receipt #CK-2201\nDate: 28/11/2026\nTotal: INR 638\nPaid via UPI', { from: 'Chaiwala Cloud Kitchen <orders@chaiwala.example>' })).expenses;
+  assert.equal(expense.category, 'Food');
+});

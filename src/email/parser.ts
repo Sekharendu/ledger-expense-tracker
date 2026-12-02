@@ -18,7 +18,9 @@ function extractAmount(text: string, kind: 'expense' | 'refund', money: Money): 
     if (refunds.length > 1) return { reason: 'Conflicting refund amounts; review the original email manually.' };
   }
   // Invoice totals outrank tendered amounts and remaining balances.
-  const finalLabels = '(?:grand\\s+total|total\\s+invoice\\s+amount|total\\s+amount\\s+after\\s+tax|net\\s+(?:amount|payable))';
+  // A short note in brackets may follow a total label: "Total (incl. GST)", "Grand total (USD)".
+  const aside = '(?:[ \\t]*\\([^()\\n]{1,40}\\))?';
+  const finalLabels = `(?:grand\\s+total|total\\s+invoice\\s+amount|total\\s+amount\\s+after\\s+tax|net\\s+(?:amount|payable))${aside}`;
   const markedFinal = new RegExp(`${finalLabels}\\s*[:=—-]?\\s*(?:${currency}\\s*${number}|${number}\\s*${currency})`, 'gi');
   const markedFinals = [...text.matchAll(markedFinal)].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
   // Rupees are inferred from Indian GST wording only when no other currency is named at all.
@@ -30,12 +32,13 @@ function extractAmount(text: string, kind: 'expense' | 'refund', money: Money): 
   if (finals.length === 1) return { amount: finals[0], currencyFromContext: !markedFinals.length };
   if (finals.length > 1) return { reason: 'Conflicting final invoice totals; review the original email manually.' };
   // Total labels with an inline currency outrank line items and subtotal.
-  const total = new RegExp(`(?:grand\\s+total|total\\s+(?:amount|paid|due|payable)|amount\\s+(?:paid|due|payable|charged|refunded)|refund\\s+amount|(?<!sub)\\btotal)\\s*[:=—-]?\\s*(?:${currency}\\s*${number}|${number}\\s*${currency})`, 'gi');
+  const total = new RegExp(`(?:grand\\s+total|total\\s+(?:amount|paid|due|payable)|amount\\s+(?:paid|due|payable|charged|refunded)|refund\\s+amount|(?<!sub)\\btotal)${aside}\\s*[:=—-]?\\s*(?:${currency}\\s*${number}|${number}\\s*${currency})`, 'gi');
   const totals = [...text.matchAll(total)].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
   const unique = [...new Set(totals)];
   if (unique.length === 1) return { amount: unique[0] };
   if (unique.length > 1) return { reason: 'Conflicting totals; review the original email manually.' };
-  const amounts = [...text.matchAll(new RegExp(`${currency}\\s*${number}|${number}\\s*${currency}`, 'gi'))].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
+  // A trailing code sits right after its number; a wider gap is the next column ("x2      A$130").
+  const amounts = [...text.matchAll(new RegExp(`${currency}\\s*${number}|${number}[ \\t]?${currency}`, 'gi'))].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
   const values = [...new Set(amounts)];
   return values.length === 1 ? { amount: values[0] } : { reason: values.length ? 'Multiple amounts with no clear total.' : `No supported ${money.code} total found.` };
 }
@@ -67,7 +70,7 @@ function extractDate(text: string, suggested: EmailEvidence['suggestedStatus'], 
   // Unpaid bills prefer the due date, then the printed issue date, before falling back to the received date.
   const labels = suggested === 'unpaid'
     ? ['(?:due\\s+date|pay(?:ment)?\\s+due(?:\\s+(?:date|by|on))?|due\\s+(?:on|by)|pay\\s+by)', ...issued]
-    : ['(?:(?:payment|transaction|txn)\\s+(?:date|on)|paid\\s+on|date\\s+of\\s+payment)', ...issued];
+    : ['(?:(?:payment|transaction|txn)\\s+(?:date|on)|paid\\s+on|date\\s+of\\s+payment|date\\s+paid|paid\\s+date)', ...issued];
   for (const label of labels) {
     for (const match of text.matchAll(new RegExp(`${label}\\s*[:=—–-]?\\s*${dateValue}`, 'gi'))) {
       const value = isoDate(match[1]);
@@ -79,7 +82,8 @@ function extractDate(text: string, suggested: EmailEvidence['suggestedStatus'], 
 }
 
 function categorize(text: string): Category {
-  if (/\b(swiggy|zomato|restaurant|food|dining)\b/i.test(text)) return 'Food';
+  // Food runs first so "Cloud Kitchen" or "Cafe" isn't read as software.
+  if (/\b(swiggy|zomato|restaurant|food|dining|kitchen|cafe|café|bakery|meals?)\b/i.test(text)) return 'Food';
   if (/\b(uber|ola|ride|taxi|metro|railway)\b/i.test(text)) return 'Transport';
   if (/\b(adobe|github|software|hosting|cloud|saas)\b/i.test(text)) return 'Software';
   if (/\b(airtel|jio|electricity|broadband|utility|water bill)\b/i.test(text)) return 'Utilities';

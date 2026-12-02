@@ -24,7 +24,7 @@ export function GmailConnection({ onImport, disabled, Button, styles: s }: Props
       <Text style={s.intro}>{gmail.connection.watchConnected ? `New-mail notifications trigger automatic checks. Delivery may be delayed; recovery checks run ${schedule}.` : `Automatic checks run ${schedule}. New-mail notifications are not connected yet.`}</Text>
       <Button label={gmail.progress !== null ? 'Checking invoices…' : gmail.hasMore ? 'Continue checking' : 'Check now'} onPress={() => { void gmail.sync(); }} disabled={disabled || gmail.busy} />
       {gmail.progress !== null && <Text accessibilityLiveRegion="polite" style={s.muted}>{gmail.progress === 0 ? 'Reading billing emails from the last 90 days…' : `${gmail.progress} emails read so far. Keep the app open until this finishes.`}</Text>}
-      <Text style={s.caption}>Clear full-payment evidence and a document date let Ledger mark an expense paid automatically. Other imports need review. Text PDFs are supported; scanned images and currency conversion are not.</Text>
+      <Text style={s.caption}>Clear full-payment evidence and a document date let Ledger mark an expense paid automatically. Other imports need review. Text PDFs are supported; scanned images are not. Foreign-currency totals are converted to rupees at the rate on the transaction date, and the original amount is kept.</Text>
       {!!gmail.connection.lastSync && <Text style={s.muted}>Last scan: {new Date(gmail.connection.lastSync).toLocaleString('en-IN')}</Text>}
     </>}
     {!!gmail.error && <Text accessibilityRole="alert" style={s.error}>{gmail.error}</Text>}
