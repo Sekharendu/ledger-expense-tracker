@@ -4,6 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
 import type { Session } from '@supabase/supabase-js';
 import { completeGoogleSignIn, supabase } from './supabase';
+import { nativeGoogleAvailable, nativeGoogleIdToken, nativeGoogleSignOut } from './nativeGoogle';
 import { deleteAccount as deleteAccountRequest } from '../email/client';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -26,6 +27,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     setError('');
     try {
       if (!supabase) throw new Error('Sign-in is temporarily unavailable. Please try again later.');
+      if (nativeGoogleAvailable()) {
+        const token = await nativeGoogleIdToken();
+        if (!token) return;
+        const { error: issue } = await supabase.auth.signInWithIdToken({ provider: 'google', token });
+        if (issue) throw new Error('Google sign-in could not be completed. Please try again.');
+        return;
+      }
       const redirectTo = Platform.OS === 'web' ? `${window.location.origin}/auth/callback` : makeRedirectUri({ scheme: 'ledger', path: 'auth/callback' });
       const { data, error: issue } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true, scopes: 'openid email profile' } });
       if (issue || !data.url) throw new Error('Google sign-in could not be started. Please try again.');
@@ -40,11 +48,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
     const { error: issue } = await supabase.auth.signOut({ scope: 'local' });
     if (issue) throw new Error('Could not sign out. Check your connection and try again.');
+    await nativeGoogleSignOut();
     setSession(null);
   }
   async function deleteAccount() {
     await deleteAccountRequest();
     if (supabase) await supabase.auth.signOut({ scope: 'local' });
+    await nativeGoogleSignOut();
     setSession(null);
   }
   return <Context.Provider value={{ session, loading, error, signIn, signOut, deleteAccount }}>{children}</Context.Provider>;
