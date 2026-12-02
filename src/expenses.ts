@@ -36,6 +36,19 @@ function separateBills(a: Expense, b: Expense) {
  * invoice, or a bill typed in by hand and then imported from Gmail. A pair the person kept is skipped,
  * and so are two invoices (or two receipts) from one sender with different numbers.
  */
+const subjectKey = (subject: string) => subject.replace(/^\s*(?:(?:re|fwd?|fw)\s*:\s*)+/i, '').trim().toLowerCase();
+/**
+ * Two imports of one document, whatever merchant name each was given. An invoice forwarded twice
+ * may have been imported once under the forwarder's name and once under the real merchant.
+ */
+function sameDocument(a: Expense, b: Expense) {
+  const x = a.email, y = b.email;
+  if (!x || !y) return false;
+  if (x.invoiceNumber && y.invoiceNumber) return x.invoiceNumber.toLowerCase() === y.invoiceNumber.toLowerCase();
+  const subject = subjectKey(x.subject);
+  return subject.length >= 12 && subject === subjectKey(y.subject);
+}
+
 export function possibleDuplicates(items: Expense[]): Map<string, Expense[]> {
   const groups = new Map<string, Expense[]>();
   for (const item of items) {
@@ -48,7 +61,7 @@ export function possibleDuplicates(items: Expense[]): Map<string, Expense[]> {
     for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) {
       const a = group[i], b = group[j];
       if (a.id === b.id || a.notDuplicateOf?.includes(b.id) || b.notDuplicateOf?.includes(a.id)) continue;
-      if (!sameMerchant(merchantKey(a.merchant), merchantKey(b.merchant)) || daysApart(a.date, b.date) > DUPLICATE_DAYS || separateBills(a, b)) continue;
+      if (!(sameMerchant(merchantKey(a.merchant), merchantKey(b.merchant)) || sameDocument(a, b)) || daysApart(a.date, b.date) > DUPLICATE_DAYS || separateBills(a, b)) continue;
       add(a, b); add(b, a);
     }
   }

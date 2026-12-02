@@ -76,3 +76,19 @@ test('possible duplicates: invoice numbers settle it only for one sender and one
   assert.ok(isExpense({ ...base, email: email('shop@x.in', 'R-101', 'receipt') }));
   assert.ok(!isExpense({ ...base, email: { ...email('shop@x.in', 'R-101', 'receipt'), invoiceLabel: 'order' as 'invoice' } }));
 });
+
+test('possible duplicates: one forwarded invoice imported under two merchant names is flagged', () => {
+  const email = (messageId: string, subject: string, invoiceNumber?: string): EmailEvidence => ({
+    provider: 'gmail', accountKey: 'acct', messageId, threadId: messageId, subject, sender: 'me@example.com',
+    sourceUrl: 'https://mail.google.com/mail/u/0/#all/m', suggestedStatus: 'review', confidence: 'medium', originalAmount: 189900, invoiceNumber,
+  });
+  const base: Expense = { id: 'x', merchant: 'Sekharendu Dey', amount: 189900, date: '2026-11-23', category: 'Other', status: 'review', kind: 'expense', source: 'Gmail', note: '' };
+  const flagged = (one: EmailEvidence, two: EmailEvidence) => possibleDuplicates([{ ...base, id: 'old', email: one }, { ...base, id: 'new', merchant: 'AdviceFit', email: two }]).size === 2;
+  // Same invoice number.
+  assert.equal(flagged(email('m1', 'Fwd: Invoice from The Fitness World', 'INV-45A6'), email('m2', 'Fwd: Invoice from The Fitness World', 'inv-45a6')), true);
+  // No invoice number: the same subject, ignoring "Fwd:", identifies it.
+  assert.equal(flagged(email('m1', 'Fwd: Your order with X Premium'), email('m2', 'Your order with X Premium')), true);
+  // Different invoice numbers, or unrelated subjects, are separate bills.
+  assert.equal(flagged(email('m1', 'Fwd: Invoice from The Fitness World', 'INV-1'), email('m2', 'Fwd: Invoice from The Fitness World', 'INV-2')), false);
+  assert.equal(flagged(email('m1', 'Fwd: Receipt'), email('m2', 'Fwd: Receipt')), false);
+});
