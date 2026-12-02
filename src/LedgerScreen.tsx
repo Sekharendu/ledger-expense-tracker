@@ -14,6 +14,7 @@ import { daily, monthLong, monthShort, ordinal, overview, shiftMonth as shiftMon
 import { SpendChart } from './SpendChart';
 import { useReduceMotion } from './useReduceMotion';
 import { FlipSheet, type FlipHandle } from './FlipSheet';
+import { ConfirmDialog } from './ConfirmDialog';
 
 const money = (amount: number) => `${amount < 0 ? '−' : ''}₹${(Math.abs(amount) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const percent = (fraction: number, digits = 1) => `${fraction > 0 ? '+' : fraction < 0 ? '−' : ''}${Math.abs(fraction * 100).toFixed(digits)}%`;
@@ -213,13 +214,6 @@ function LedgerDashboard() {
   }, [spin, reduceMotion]);
   const shiftMonth = (offset: number) => { setMonth(shiftMonthKey(month, offset)); setSelectedDay(null); };
   async function loadSamples() { await commit(mergeExpenses(items, sampleExpenses())); }
-  function confirmDeleteAll() {
-    const title = 'Delete all expenses?';
-    const message = 'This permanently deletes your loaded expenses from your account. Gmail remains connected until you disconnect it.';
-    // Alert.alert with buttons is a no-op on react-native-web, and embedded browsers may suppress window.confirm, so web confirms in place.
-    if (Platform.OS === 'web') { setConfirmingDelete(true); return; }
-    Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => { void commit([]); } }]);
-  }
   async function exportRecords() {
     try { await Share.share({ title: 'Ledger expense CSV', message: toCsv(items) }); }
     catch { Alert.alert('Sharing unavailable', 'Please try again in a moment.'); }
@@ -360,10 +354,9 @@ function LedgerDashboard() {
             </View>
             <View style={s.deleteSection}>
               <Text accessibilityRole="header" style={s.settingTitle}>Delete</Text>
-              {!confirmingDelete && <Text style={s.intro}>Removes every expense from your account. Gmail stays connected. This can’t be undone.</Text>}
-              {confirmingDelete
-              ? <><Text style={s.intro}>Delete all expenses? This permanently deletes your loaded expenses from your account. Gmail remains connected until you disconnect it.</Text><ActionButton label="Yes, delete all expenses" onPress={() => { setConfirmingDelete(false); void commit([]); }} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
-              : <ActionButton label="Delete all expenses" onPress={confirmDeleteAll} secondary destructive disabled={busyOrLoading}/>}
+              <Text style={s.intro}>Removes every expense from your account. Gmail stays connected. This can’t be undone.</Text>
+              <ActionButton label="Delete all expenses" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/>
+              <ConfirmDialog visible={confirmingDelete} title="Delete all expenses?" message={`All ${items.length} ${items.length === 1 ? 'expense' : 'expenses'} will be removed from your account. Gmail stays connected. This can’t be undone.`} confirmLabel="Yes, delete" onConfirm={() => { setConfirmingDelete(false); void commit([]); }} onCancel={() => setConfirmingDelete(false)} busy={busyOrLoading}/>
             </View>
           </>)}
         </Animated.View>
@@ -414,9 +407,7 @@ function ExpenseForm({ editing, items, duplicateOf, commit, busy, loaded, storag
           <Text style={s.rowTitle}>Possible duplicate</Text>
           <Text style={s.intro}>{duplicateOf.length === 1 ? 'Another record looks like the same payment:' : `${duplicateOf.length} other records look like the same payment:`}</Text>
           {duplicateOf.slice(0, 3).map(other => <Text key={other.id} style={s.muted}>{other.merchant} · {money(other.amount)} · {shortDate(other.date)} · {other.source}</Text>)}
-          {confirmingDelete
-            ? <><Text style={s.intro}>Delete this record? The other one stays. This can’t be undone.</Text><ActionButton label="Yes, delete this record" onPress={remove} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
-            : <><ActionButton label="Keep both" onPress={keepBoth} secondary disabled={busyOrLoading}/><ActionButton label="Delete this record" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/></>}
+          <ActionButton label="Keep both" onPress={keepBoth} secondary disabled={busyOrLoading}/><ActionButton label="Delete this record" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/>
         </View>}
         <Text style={s.fieldLabel}>Merchant</Text><TextInput accessibilityLabel="Merchant" value={merchant} onChangeText={setMerchant} placeholder="e.g. Adobe" placeholderTextColor={c.muted} {...inputColors} style={s.input}/>
         <Text style={s.fieldLabel}>Amount · INR</Text><TextInput accessibilityLabel="Amount in rupees" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.muted} {...inputColors} style={[s.input, s.amountInput]}/>
@@ -429,11 +420,10 @@ function ExpenseForm({ editing, items, duplicateOf, commit, busy, loaded, storag
         {!!storageError && <Text accessibilityRole="alert" style={s.error}>{storageError}</Text>}
         <ActionButton label={busy ? 'Saving…' : 'Save record'} onPress={save} disabled={busyOrLoading}/>
         {editing && duplicateOf.length === 0 && <View style={s.deleteSection}>
-          {confirmingDelete
-            ? <><Text accessibilityRole="alert" style={s.intro}>Delete this record? This can’t be undone.</Text><ActionButton label="Yes, delete this record" onPress={remove} destructive disabled={busyOrLoading}/><ActionButton label="Cancel" onPress={() => setConfirmingDelete(false)} secondary disabled={false}/></>
-            : <ActionButton label="Delete record" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/>}
+          <ActionButton label="Delete record" onPress={() => setConfirmingDelete(true)} secondary destructive disabled={busyOrLoading}/>
         </View>}
       </ScrollView>
+      {editing && <ConfirmDialog visible={confirmingDelete} title="Delete this record?" message={`${editing.merchant} · ${money(editing.amount)}.${duplicateOf.length ? ' The other one stays.' : ''} This can’t be undone.`} confirmLabel="Yes, delete" onConfirm={() => { setConfirmingDelete(false); void remove(); }} onCancel={() => setConfirmingDelete(false)} busy={busyOrLoading}/>}
     </KeyboardAvoidingView>;
 }
 
