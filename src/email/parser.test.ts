@@ -37,8 +37,8 @@ test('refunds are separate records and cannot be treated as unpaid expenses', ()
   assert.equal(partial.amount, 1000);
   assert.equal(partial.status, 'review');
 });
-test('unsupported currencies, ambiguous totals and bad monetary grouping are skipped', () => {
-  for (const text of ['Total: USD 25', 'Total: INR 100\nTotal: INR 200', 'Items: ₹100 and ₹200', 'Total: Rs 1,2,3.00', 'Total: INR 1.234', 'Total: 100']) {
+test('mixed currencies, ambiguous totals and bad monetary grouping are skipped', () => {
+  for (const text of ['Total: USD 25\nTotal: EUR 20', 'Total: INR 100\nTotal: INR 200', 'Items: ₹100 and ₹200', 'Total: Rs 1,2,3.00', 'Total: INR 1.234', 'Total: 100']) {
     assert.equal(parseBillingMessage(message(text)).expenses.length, 0, text);
   }
 });

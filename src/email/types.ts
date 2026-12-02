@@ -15,7 +15,14 @@ export type EmailEvidence = {
   invoiceKey?: string;
   suggestedStatus: 'paid' | 'unpaid' | 'review';
   confidence: 'high' | 'medium';
+  /** Amount as printed on the document, in hundredths of `currency` (INR when absent). */
   originalAmount: number;
+  /** ISO code of the document's currency when it is not INR. The expense amount is then converted to INR. */
+  currency?: string;
+  /** INR per unit of `currency`, and the date and source of that rate. */
+  exchangeRate?: number;
+  rateDate?: string;
+  rateSource?: string;
   attachment?: string;
   payment?: PaymentClassification;
   paymentSource?: 'email' | 'attachment';
@@ -56,6 +63,10 @@ export function isEmailEvidence(value: unknown): value is EmailEvidence {
     /^https:\/\/mail\.google\.com\/mail\/u\/0\/#all\/[A-Za-z0-9%_-]+$/.test(evidence.sourceUrl) &&
     ['high', 'medium'].includes(evidence.confidence) && ['paid', 'unpaid', 'review'].includes(evidence.suggestedStatus) &&
     Number.isSafeInteger(evidence.originalAmount) && evidence.originalAmount > 0 &&
+    // A foreign amount is only valid once it carries the rate it was converted at.
+    (evidence.currency === undefined || (/^[A-Z]{3}$/.test(evidence.currency) && evidence.currency !== 'INR' &&
+      typeof evidence.exchangeRate === 'number' && Number.isFinite(evidence.exchangeRate) && evidence.exchangeRate > 0 &&
+      typeof evidence.rateDate === 'string' && typeof evidence.rateSource === 'string')) &&
     (evidence.invoiceKey === undefined || typeof evidence.invoiceKey === 'string') &&
     (evidence.invoiceNumber === undefined || typeof evidence.invoiceNumber === 'string') &&
     (evidence.invoiceLabel === undefined || ['invoice', 'receipt'].includes(evidence.invoiceLabel)) &&

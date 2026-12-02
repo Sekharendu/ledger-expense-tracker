@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads';
 import { setTimeout as delay } from 'node:timers/promises';
 import { convert } from 'html-to-text';
 import { parseBillingMessage } from '../src/email/parser.ts';
+import { convertToInr, fetchInrRate } from '../src/email/currency.ts';
 import { OAuth2Client } from 'google-auth-library';
 import { GMAIL_PROCESSOR_VERSION } from './gmail-version.mjs';
 
@@ -144,7 +145,7 @@ export async function extractPdfText(bytes, { signal } = {}) {
   });
 }
 
-export async function extractMessage(message, accountKey, api, token, pdfExtractor = extractPdfText, { signal } = {}) {
+export async function extractMessage(message, accountKey, api, token, pdfExtractor = extractPdfText, { signal, rateFor = fetchInrRate } = {}) {
   const header = name => message.payload?.headers?.find(value => value.name.toLowerCase() === name.toLowerCase())?.value ?? '';
   const parts = flatten(message.payload);
   const documents = [];
@@ -186,6 +187,12 @@ export async function extractMessage(message, accountKey, api, token, pdfExtract
   const receivedAt = new Date(Number(message.internalDate));
   if (Number.isNaN(receivedAt.getTime())) throw new UnreadableContentError('Invalid message date');
   const result = parseBillingMessage({ id: message.id, threadId: message.threadId, accountKey, subject: header('Subject'), from: header('From'), receivedAt: receivedAt.toISOString(), documents });
+  try { result.expenses = await abortable(convertToInr(result.expenses, rateFor), signal); }
+  catch (error) {
+    signal?.throwIfAborted();
+    // Never save a foreign amount as if it were rupees; wait until a rate can be fetched.
+    retryable = true; warnings.push(`Exchange rate unavailable (${error instanceof Error ? error.message : 'lookup failed'}). This email will be retried on the next scan.`);
+  }
   return { ...result, warnings, retryable, subject: header('Subject') };
 }
 
@@ -201,7 +208,7 @@ export async function syncMailbox({ budgetMs = SCAN_BUDGET_MS, signal: parentSig
   finally { clearTimeout(timer); }
 }
 
-async function syncPage({ api: providerApi, token, email, pageToken, pdfExtractor, signal, getProcessed }) {
+async function syncPage({ api: providerApi, token, email, pageToken, pdfExtractor, signal, getProcessed, rateFor }) {
   const api = (path, accessToken, limit) => { signal.throwIfAborted(); return abortable(providerApi(path, accessToken, limit, { signal }), signal); };
   const accountKey = createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 20);
   const query = 'newer_than:90d -in:spam -in:trash -in:sent {invoice receipt bill "payment successful" "payment received" "order confirmation" refund}';
@@ -232,11 +239,11 @@ async function syncPage({ api: providerApi, token, email, pageToken, pdfExtracto
     if (processed.has(reference.id)) { scanned++; continue; }
     try {
       const message = await api(`/messages/${encodeURIComponent(reference.id)}?format=full`, token);
-      const result = await extractMessage(message, accountKey, api, token, pdfExtractor, { signal });
+      const result = await extractMessage(message, accountKey, api, token, pdfExtractor, { signal, rateFor });
       signal.throwIfAborted();
       if (result.retryable) {
         // Importing the readable part now would leave the failed attachment unimported for good, so wait for a full read.
-        skipped.push({ messageId: reference.id, subject: result.subject.slice(0, 250), reason: 'An attachment could not be read this time. This email will be retried on the next scan.' });
+        skipped.push({ messageId: reference.id, subject: result.subject.slice(0, 250), reason: result.warnings.find(warning => /retried/.test(warning)) ?? 'An attachment could not be read this time. This email will be retried on the next scan.' });
         scanned++;
         continue;
       }

@@ -1,6 +1,7 @@
-import { parseAmount, validDate, type Category } from '../expenses.ts';
+import { validDate, type Category } from '../expenses.ts';
 import type { EmailEvidence, EmailExpense } from './types.ts';
 import { classifyPayment } from './payment.ts';
+import { detectCurrency, mentionsForeignCurrency, type Money } from './currency.ts';
 
 export type BillingDocument = { text: string; filename?: string };
 export type BillingMessage = {
@@ -8,17 +9,8 @@ export type BillingMessage = {
   from: string; receivedAt: string; documents: BillingDocument[];
 };
 
-function currencyAmount(raw: string): number | null {
-  // Accept grouping only when it is valid Indian or international grouping.
-  const clean = raw.trim();
-  if (clean.includes(',') && !/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(clean) && !/^\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d{1,2})?$/.test(clean)) return null;
-  return parseAmount(clean.replaceAll(',', ''));
-}
-
-function extractAmount(text: string, kind: 'expense' | 'refund'): { amount?: number; reason?: string; currencyFromContext?: boolean } {
-  if (/(?:\b(?:USD|EUR|GBP|AUD|CAD|SGD|AED|JPY|PKR|LKR|NPR|MUR|SCR)\b|[$€£])/i.test(text)) return { reason: 'Non-INR or mixed-currency document; currency conversion is not supported.' };
-  const currency = '(?:INR|Rs\\.?|₹)';
-  const number = '(\\d[\\d,]*(?:\\.\\d{1,2})?)(?![\\d.])';
+function extractAmount(text: string, kind: 'expense' | 'refund', money: Money): { amount?: number; reason?: string; currencyFromContext?: boolean } {
+  const { symbol: currency, number, parse: currencyAmount } = money;
   if (kind === 'refund') {
     const refundTotal = new RegExp(`(?:refund\\s+amount|amount\\s+refunded)\\s*[:=—-]?\\s*(?:${currency}\\s*${number}|${number}\\s*${currency})`, 'gi');
     const refunds = [...new Set([...text.matchAll(refundTotal)].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null))];
@@ -29,8 +21,9 @@ function extractAmount(text: string, kind: 'expense' | 'refund'): { amount?: num
   const finalLabels = '(?:grand\\s+total|total\\s+invoice\\s+amount|total\\s+amount\\s+after\\s+tax|net\\s+(?:amount|payable))';
   const markedFinal = new RegExp(`${finalLabels}\\s*[:=—-]?\\s*(?:${currency}\\s*${number}|${number}\\s*${currency})`, 'gi');
   const markedFinals = [...text.matchAll(markedFinal)].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
-  const indianCurrency = /\bINR\b|₹|\bIndian\s+Rupees\b/i.test(text) ||
-    (/\brupees\b/i.test(text) && /\bCGST\b/i.test(text) && /\b(?:SGST|UTGST)\b/i.test(text));
+  // Rupees are inferred from Indian GST wording only when no other currency is named at all.
+  const indianCurrency = money.code === 'INR' && !mentionsForeignCurrency(text) && (/\bINR\b|₹|\bIndian\s+Rupees\b/i.test(text) ||
+    (/\brupees\b/i.test(text) && /\bCGST\b/i.test(text) && /\b(?:SGST|UTGST)\b/i.test(text)));
   const contextualFinal = new RegExp(`^[ \\t]*${finalLabels}[ \\t]*[:=—-]?[ \\t]*(?:\\r?\\n[ \\t]*)?(?:${currency}[ \\t]*)?${number}(?:[ \\t]*${currency})?[ \\t]*$`, 'gim');
   const contextualFinals = indianCurrency ? [...text.matchAll(contextualFinal)].map(match => currencyAmount(match[1])).filter((value): value is number => value !== null) : [];
   const finals = [...new Set([...markedFinals, ...contextualFinals])];
@@ -44,7 +37,7 @@ function extractAmount(text: string, kind: 'expense' | 'refund'): { amount?: num
   if (unique.length > 1) return { reason: 'Conflicting totals; review the original email manually.' };
   const amounts = [...text.matchAll(new RegExp(`${currency}\\s*${number}|${number}\\s*${currency}`, 'gi'))].map(match => currencyAmount(match[1] ?? match[2])).filter((value): value is number => value !== null);
   const values = [...new Set(amounts)];
-  return values.length === 1 ? { amount: values[0] } : { reason: values.length ? 'Multiple amounts with no clear total.' : 'No supported INR total found.' };
+  return values.length === 1 ? { amount: values[0] } : { reason: values.length ? 'Multiple amounts with no clear total.' : `No supported ${money.code} total found.` };
 }
 
 const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -129,9 +122,12 @@ export function parseBillingMessage(message: BillingMessage): { expenses: EmailE
     if (/\b(credit card statement|account statement|minimum amount due|statement balance)\b/i.test(content)) { reasons.push('Statement excluded to avoid counting underlying purchases twice.'); continue; }
     if (/\b(payment failed|payment declined|transaction failed|order cancelled|order canceled)\b/i.test(content) && !/\brefund(?:ed|\s+(?:issued|processed|successful|completed))\b/i.test(content)) { reasons.push('Failed payment or cancelled order; no confirmed refund.'); continue; }
     const kind = /\b(refund|refunded|credit note)\b/i.test(message.subject) || /\b(refund\s+amount|amount\s+refunded|refund\s+(?:issued|processed|successful|completed))\b/i.test(text) ? 'refund' : 'expense';
-    const result = extractAmount(text, kind);
+    const detected = detectCurrency(text);
+    if ('reason' in detected) { reasons.push(detected.reason); continue; }
+    const { money } = detected;
+    const result = extractAmount(text, kind, money);
     if (!result.amount) { reasons.push(result.reason!); continue; }
-    const payment = classifyPayment(text, result.amount, kind);
+    const payment = classifyPayment(text, result.amount, kind, money);
     const suggestedStatus = payment.status;
     const extractedDate = extractDate(text, suggestedStatus, message.receivedAt);
     if (!validDate(extractedDate.date)) { reasons.push('No usable transaction date.'); continue; }
@@ -149,6 +145,7 @@ export function parseBillingMessage(message: BillingMessage): { expenses: EmailE
       payment, paymentSource: document.filename ? 'attachment' : 'email',
       confidence: suggestedStatus !== 'review' && !extractedDate.inferred && !result.currencyFromContext ? 'high' : 'medium',
       originalAmount: result.amount,
+      ...(money.code !== 'INR' ? { currency: money.code } : {}),
       attachment: document.filename,
     };
     const note = [
@@ -156,8 +153,8 @@ export function parseBillingMessage(message: BillingMessage): { expenses: EmailE
       `Detected status: ${suggestedStatus}.`,
       payment.evidence ? `Payment evidence: ${payment.evidence}.` : 'No explicit full-payment evidence found.',
       payment.method ? `Payment method: ${payment.method.replaceAll('_', ' ')}.` : '',
-      payment.amountPaid !== undefined ? `Amount paid: INR ${(payment.amountPaid / 100).toFixed(2)}.` : '',
-      payment.balanceDue !== undefined ? `Balance due: INR ${(payment.balanceDue / 100).toFixed(2)}.` : '',
+      payment.amountPaid !== undefined ? `Amount paid: ${money.code} ${(payment.amountPaid / 100).toFixed(2)}.` : '',
+      payment.balanceDue !== undefined ? `Balance due: ${money.code} ${(payment.balanceDue / 100).toFixed(2)}.` : '',
       extractedDate.inferred ? 'Date inferred from email delivery; verify transaction or due date.' : 'Date extracted from document; verify before confirming.',
       result.currencyFromContext ? 'INR identified from the invoice currency or Indian GST context; verify the currency.' : '',
       invoiceNumber ? `Invoice reference: ${invoiceNumber}.` : 'No invoice reference detected; check for a related receipt.',
@@ -175,8 +172,18 @@ export function parseBillingMessage(message: BillingMessage): { expenses: EmailE
       expense.note = matchingBody.note + ` Matching attachment: ${expense.email.attachment}.`;
     }
   }
+  // Within one email, documents for the same amount refer to one purchase when their references agree,
+  // or when one is a receipt number and the other an invoice number (a receipt and its invoice).
+  // PDF text can lose the hyphen in "ABC-0002", so one reference may be a prefix of the other.
+  const sameRef = (a: EmailExpense, b: EmailExpense) => {
+    const [x, y] = [a.email.invoiceNumber, b.email.invoiceNumber].map(value => value?.toLowerCase().replace(/[^a-z0-9]/g, ''));
+    return !x || !y || x.startsWith(y) || y.startsWith(x) || a.email.invoiceLabel !== b.email.invoiceLabel;
+  };
+  const samePurchase = (a: EmailExpense, b: EmailExpense) => a !== b && a.kind === b.kind && a.amount === b.amount && a.email.currency === b.email.currency && sameRef(a, b);
   // A summary in the body and its PDF represent one purchase, not two.
-  const unique = expenses.filter(item => item.email.attachment || !expenses.some(other => other.email.attachment && other.amount === item.amount && other.kind === item.kind && (!item.email.invoiceNumber || !other.email.invoiceNumber || item.email.invoiceNumber === other.email.invoiceNumber)));
+  const withoutBody = expenses.filter(item => item.email.attachment || !expenses.some(other => other.email.attachment && samePurchase(item, other)));
+  // A paid receipt settles the invoice sent with it, which still reads "Amount due".
+  const unique = withoutBody.filter(item => item.status === 'paid' || !withoutBody.some(other => other.status === 'paid' && samePurchase(item, other)));
   return { expenses: unique, reasons };
 }
 

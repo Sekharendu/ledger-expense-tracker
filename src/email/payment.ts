@@ -1,3 +1,5 @@
+import { INR, type Money } from './currency.ts';
+
 export type PaymentClassification = {
   status: 'paid' | 'unpaid' | 'review';
   evidence?: string;
@@ -9,8 +11,7 @@ export type PaymentClassification = {
 
 type Amount = { value: number; evidence: string };
 
-const number = '(\\d[\\d,]*(?:\\.\\d{1,2})?)(?![\\d.,])';
-const currency = '(?:INR|Rs\\.?|₹)[ \\t]*';
+const inrNumber = '(\\d[\\d,]*(?:\\.\\d{1,2})?)(?![\\d.,])';
 const separator = '[ \\t]*[:=–—-]?[ \\t]*(?:\\r?\\n[ \\t]*)?';
 const gap = '[ \\t]+';
 
@@ -34,7 +35,6 @@ const payableLabels = `(?:amount|total)${gap}payable|payable${gap}amount`;
 const conditional = /\b(?:if|after|once|when|until|upon|unless|in[ \t]+case)\b[^\n]{0,80}\b(?:payment|paid|pay|refund)/i;
 const boilerplate = /\b(?:terms|conditions|polic(?:y|ies)|subject[ \t]+to|liable|interest|late[ \t]+(?:fee|payment|charges?)|penalt(?:y|ies)|shall|will[ \t]+be|would[ \t]+be|may[ \t]+be|can[ \t]+be|please[ \t]+note|disclaimer|jurisdiction|queries|disputes?|contact[ \t]+us|customer[ \t]+care)\b/i;
 const statusLabel = /\bstatus[ \t]*[:=-]/i;
-const zeroAfter = /^(?:[ \t]+(?:amount|balance|due))?[ \t]*[:=–—-]?[ \t]*(?:(?:INR|Rs\.?|₹)[ \t]*)?0+(?:\.0{1,2})?(?![\d.,])/i;
 
 const negated = /\b(?:payment|refund|transaction)\b[^\n.!?]{0,30}\bnot\b(?:[ \t]+(?:yet|been))?[ \t]+(?:paid|received|successful|completed|processed)\b/gi;
 const blocked = /\b(?:not[ \t]+(?:yet[ \t]+)?(?:paid|received|successful|completed|processed)|unpaid|unsettled|partially[ \t]+paid|partial[ \t]+payment|cash[ \t]+on[ \t]+delivery|pay[ \t]+on[ \t]+delivery|(?:payment|transaction|refund)(?:[ \t]+status)?[ \t:=-]*(?:is[ \t]+|was[ \t]+|has[ \t]+been[ \t]+)?(?:not[ \t]+(?:received|successful|completed|processed)|pending|failed|declined|reversed|cancelled|canceled|unsuccessful)|(?:pending|failed|declined|reversed)[ \t]+(?:payment|transaction|refund))\b/gi;
@@ -61,17 +61,18 @@ const refundProof = [
   /\b(?:received|completed)[ \t]+refund\b|\bamount[ \t]+refunded\b|\brefunded[ \t]+(?:to|into)[ \t]+your\b|\brefunded[ \t]+successfully\b/i,
 ];
 
-function paise(raw: string): number | undefined {
-  if (raw.includes(',') && !/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(raw) && !/^\d{1,2}(?:,\d{2})*,\d{3}(?:\.\d{1,2})?$/.test(raw)) return;
-  const [whole, fraction = ''] = raw.replaceAll(',', '').split('.');
-  const value = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
-  return Number.isSafeInteger(value) ? value : undefined;
+/** Hundredths of the currency unit. Unlike `Money.parse`, zero is kept: it reports a cleared balance. */
+function hundredths(raw: string, money: Money): number | undefined {
+  if (/^0+(?:[.,]0{1,2})?$/.test(raw)) return 0;
+  return money.parse(raw) ?? undefined;
 }
 
-function amounts(text: string, label: string, requireCurrency = false): Amount[] {
+function amounts(text: string, label: string, money: Money, requireCurrency = false): Amount[] {
+  const currency = `${money.symbol}[ \\t]*`;
+  const number = money === INR ? inrNumber : money.number;
   const pattern = new RegExp(`\\b(?:${label})${separator}${requireCurrency ? currency : `(?:${currency})?`}${number}`, 'gi');
   return [...text.matchAll(pattern)]
-    .flatMap(match => { const value = paise(match[1]); return value === undefined ? [] : [{ value, evidence: match[0].trim().slice(0, 160) }]; });
+    .flatMap(match => { const value = hundredths(match[1], money); return value === undefined ? [] : [{ value, evidence: match[0].trim().slice(0, 160) }]; });
 }
 
 /** Lines, plus sentences inside long PDF lines. Amounts such as "Rs. 10.00" never split. */
@@ -79,7 +80,8 @@ function statements(text: string) {
   return text.split(/\r?\n|(?<=[a-z)][.!?])[ \t]+(?=[A-Z])/).map(item => item.trim()).filter(Boolean);
 }
 
-function firstVeto(lines: string[]) {
+function firstVeto(lines: string[], money: Money) {
+  const zeroAfter = new RegExp(`^(?:[ \\t]+(?:amount|balance|due))?[ \\t]*[:=–—-]?[ \\t]*(?:${money.symbol}[ \\t]*)?0+(?:[.,]0{1,2})?(?![\\d.,])`, 'i');
   for (const line of lines) {
     for (const pattern of [negated, blocked]) {
       for (const match of line.matchAll(pattern)) {
@@ -91,7 +93,7 @@ function firstVeto(lines: string[]) {
 }
 
 /** Classify one document only: subject lines and other attachments cannot prove its payment. */
-export function classifyPayment(text: string, totalAmount: number, kind: 'expense' | 'refund'): PaymentClassification {
+export function classifyPayment(text: string, totalAmount: number, kind: 'expense' | 'refund', money: Money = INR): PaymentClassification {
   const all = statements(text.normalize('NFKC').replace(/ /g, ' '));
   // Conditional promises ("once payment is received…") neither prove nor block payment.
   const factual = all.filter(line => !conditional.test(line));
@@ -99,13 +101,13 @@ export function classifyPayment(text: string, totalAmount: number, kind: 'expens
   const relevant = factual.filter(line => statusLabel.test(line) || !boilerplate.test(line));
   const content = factual.join('\n');
 
-  const paid = [...amounts(content, paidLabels), ...amounts(content, '(?<!\\b(?:be|to|being|been)[ \\t]+)paid', true)];
+  const paid = [...amounts(content, paidLabels, money), ...amounts(content, '(?<!\\b(?:be|to|being|been)[ \\t]+)paid', money, true)];
   const methodText = paid.find(item => /\b(?:cash|card|upi|bank[ \t]+transfer|net[ \t]+banking)\b/i.test(item.evidence))?.evidence ?? content;
   const method: PaymentClassification['method'] = /\bupi\b/i.test(methodText) ? 'upi' : /\b(?:credit|debit)?[ \t]*card\b/i.test(methodText) ? 'card' : /\b(?:petty[ \t]+)?cash\b/i.test(methodText) ? 'cash' : /\b(?:bank[ \t]+transfer|net[ \t]+banking|neft|imps|rtgs)\b/i.test(methodText) ? 'bank_transfer' : undefined;
   const relevantText = relevant.join('\n');
-  const balances = amounts(relevantText, balanceLabels);
-  const dues = amounts(relevantText, dueLabels);
-  const payables = amounts(relevantText, payableLabels);
+  const balances = amounts(relevantText, balanceLabels, money);
+  const dues = amounts(relevantText, dueLabels, money);
+  const payables = amounts(relevantText, payableLabels, money);
 
   const uniquePaid = [...new Set(paid.map(item => item.value))];
   const instructions = paid.some(item => {
@@ -130,7 +132,7 @@ export function classifyPayment(text: string, totalAmount: number, kind: 'expens
   const result = (status: PaymentClassification['status'], evidence?: string): PaymentClassification => ({ ...details, status, confirmed: status === 'paid', ...(evidence ? { evidence: evidence.trim().slice(0, 160) } : {}) });
 
   if (!Number.isSafeInteger(totalAmount) || totalAmount <= 0) return result('review');
-  const veto = firstVeto(relevant);
+  const veto = firstVeto(relevant, money);
   if (veto) return result('review', veto);
   const positiveDue = outstanding.find(item => item.value > 0);
   if (uniqueDue.length > 1 || uniquePaid.length > 1) return result('review', (positiveDue ?? paid[0] ?? outstanding[0])?.evidence);

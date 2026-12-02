@@ -295,3 +295,15 @@ test('cached head IDs do not hide a zero-progress timeout on an unfinished messa
     },
   }), error => error.status === 504);
 });
+
+test('foreign-currency receipts are converted to INR, and wait for a retry when no rate is available', async () => {
+  const gmail = fixture([{ mimeType: 'text/plain', body: { data: encoded('Receipt number: R-55\nPaid on 2026-11-20\nTotal $12.50\nAmount paid $12.50') } }]);
+  const converted = await extractMessage(gmail, 'account', async () => ({}), 'token', undefined, { rateFor: async (code, date) => ({ rate: 90, date, source: `test ${code}` }) });
+  assert.equal(converted.retryable, false);
+  assert.equal(converted.expenses[0].amount, 112500);
+  assert.equal(converted.expenses[0].email.originalAmount, 1250);
+  assert.equal(converted.expenses[0].email.currency, 'USD');
+  const offline = await extractMessage(gmail, 'account', async () => ({}), 'token', undefined, { rateFor: async () => { throw new Error('offline'); } });
+  assert.equal(offline.retryable, true);
+  assert.match(offline.warnings.join(' '), /Exchange rate unavailable/);
+});
