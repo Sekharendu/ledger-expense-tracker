@@ -17,8 +17,8 @@ Updated: 25 November 2026. An item is checked only after its stated evidence exi
 
 - [x] Local Google sign-in completed and account visible in PostgreSQL (owner confirmation, 25 November). Production login and returning-account checks below remain separate.
 
-- [ ] Set the Supabase production Site URL to `https://ledger-expense-tracker-sekharendus-projects.vercel.app`.
-- [ ] Allow `https://ledger-expense-tracker-sekharendus-projects.vercel.app/auth/callback` in Supabase redirect URLs.
+- [ ] Set the Supabase production Site URL to `https://app.sekharendudey.com`.
+- [ ] Allow `https://app.sekharendudey.com/auth/callback` in Supabase redirect URLs.
 - [x] Preserve local web redirect `http://localhost:8081/auth/callback` and native redirect `ledger://auth/callback` (confirmed by user screenshot).
 - [ ] Complete an actual Google sign-in through the deployed app and return to the dashboard.
 - [ ] Verify a returning Google user opens the same account and expenses.

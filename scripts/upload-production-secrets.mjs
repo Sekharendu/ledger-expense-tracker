@@ -23,7 +23,7 @@ if (push) Object.assign(values, {
   GMAIL_PUBSUB_AUDIENCE: 'https://ledger-expense-tracker-sekharendus-projects.vercel.app/api/gmail/notifications',
   EMAIL_RECOVERY_ENABLED: 'true',
 });
-const gmailCallback = 'https://ledger-expense-tracker-sekharendus-projects.vercel.app/api/oauth/google/callback';
+const gmailCallback = 'https://app.sekharendudey.com/api/oauth/google/callback';
 if (gmail) values.GOOGLE_REDIRECT_URI ||= gmailCallback;
 const missing = names.filter(name => !values[name]);
 if (missing.length) {
