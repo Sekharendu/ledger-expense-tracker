@@ -52,7 +52,6 @@
     transition: opacity .15s;
   }
   .btn:hover { opacity: .88; }
-  .btn-sm { padding: 12px 20px; font-size: 15px; gap: 8px; }
   .btn-lg { padding: 18px 28px; font-size: 17px; }
   .btn-xl { padding: 20px 32px; font-size: 18px; }
   .link-arrow { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 500; }
@@ -61,8 +60,6 @@
   /* Nav */
   .nav { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 28px var(--pad); }
   .wordmark { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
-  .nav-links { display: flex; gap: 40px; font-size: 15px; color: var(--muted); }
-  .nav-links a:hover { color: var(--ink); }
 
   /* Hero */
   .hero { display: flex; align-items: center; gap: 40px; padding: 56px var(--pad) 0; }
@@ -78,10 +75,10 @@
   .ctas { display: flex; align-items: center; flex-wrap: wrap; gap: 20px 28px; }
   .phone { border-radius: 14.3% / 6.8%; box-shadow: 0 40px 80px #00000099; }
   /* The two phones scale with their column and end exactly at the right margin. */
-  .hero-phones { position: relative; flex: 1 1 0; min-width: 0; max-width: 592px; margin-left: auto; aspect-ratio: 592 / 720; }
+  .hero-phones { position: relative; flex: 1 1 0; min-width: 0; max-width: 592px; margin-left: auto; aspect-ratio: 592 / 800; }
   .hero-phones .phone { position: absolute; width: 54.05%; }
-  .hero-phones .p1 { left: 0; top: 2.78%; z-index: 1; }
-  .hero-phones .p2 { right: 0; top: 12.78%; z-index: 2; }
+  .hero-phones .p1 { left: 0; top: 2.5%; z-index: 1; }
+  .hero-phones .p2 { right: 0; top: 11.5%; z-index: 2; }
 
   /* Facts */
   .facts { padding: 0 var(--pad); }
@@ -199,17 +196,15 @@
   /* Phone */
   @media (max-width: 860px) {
     .nav { padding-top: 20px; padding-bottom: 20px; }
-    .nav-links { display: none; }
-    .btn-sm { padding: 10px 14px; font-size: 14px; }
     .hero { flex-direction: column; align-items: stretch; gap: 24px; padding-top: 24px; }
     .hero-text { flex: none; max-width: none; gap: 24px; padding-bottom: 0; }
     .ctas { flex-direction: column; align-items: stretch; gap: 20px; }
     .ctas .btn { justify-content: center; }
     .ctas .link-arrow { align-self: center; }
-    .hero-phones { flex: none; width: 100%; max-width: 420px; aspect-ratio: 420 / 560; margin: 16px auto 0; }
+    .hero-phones { flex: none; width: 100%; max-width: 420px; aspect-ratio: 420 / 660; margin: 16px auto 0; }
     .hero-phones .phone { width: 62%; }
-    .hero-phones .p1 { top: 2.86%; }
-    .hero-phones .p2 { top: 14.29%; }
+    .hero-phones .p1 { top: 2.4%; }
+    .hero-phones .p2 { top: 12%; }
     .facts-row { grid-template-columns: 1fr; gap: 28px; padding: 32px 0; }
     .gmail { gap: 40px; }
     .gmail-head { flex-direction: column; align-items: flex-start; gap: 20px; }
@@ -231,7 +226,6 @@
     footer { flex-direction: column; align-items: flex-start; }
   }
   @media (max-width: 380px) {
-    .nav-cta-text { display: none; }
     .btn { white-space: normal; text-align: center; }
   }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
@@ -254,14 +248,6 @@
 
 <header class="nav">
   <a class="wordmark" href="#top" aria-label="Ledger home">ledger.</a>
-  <nav class="nav-links" aria-label="Sections">
-    <a href="#how">How it works</a>
-    <a href="#gmail-import">Gmail import</a>
-    <a href="#privacy">Privacy</a>
-  </nav>
-  <a class="btn btn-sm" data-apk href="https://github.com/Sekharendu/ledger-expense-tracker/releases/latest/download/ledger.apk">
-    <svg class="icon" style="font-size:16px"><use href="#i-download"/></svg><span class="nav-cta-text">Download for Android</span>
-  </a>
 </header>
 
 <main id="top">
@@ -365,7 +351,7 @@
           clearOn();
           flow.classList.remove("done");
           flow.classList.add("pre");
-          amount.classList.remove("hl", "final");
+          amount.style.transition = "none"; amount.classList.remove("hl", "final"); void amount.offsetWidth; amount.style.transition = "";
           amount.textContent = "₹—";
           for (const k in slots) setSlot(k, "—");
           at(240, () => flow.classList.remove("pre"));
