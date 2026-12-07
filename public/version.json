@@ -1,5 +1,5 @@
 {
-  "versionCode": 1,
+  "versionCode": 5,
   "url": "https://github.com/Sekharendu/ledger-expense-tracker/releases/latest/download/ledger.apk",
-  "notes": ""
+  "notes": "Sign in with your phone's own Google account picker. Install over this one; your records stay."
 }
