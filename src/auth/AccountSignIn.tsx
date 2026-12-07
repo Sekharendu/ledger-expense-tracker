@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../Text';
 import { useAccount } from './AccountProvider';
+import { GoogleWebButton, googleWebAvailable } from './GoogleWebButton';
 import { colors as c, font, type } from '../theme';
 
 export function AccountSignIn() {
@@ -11,7 +12,10 @@ export function AccountSignIn() {
     <Text style={s.brand}>ledger.</Text>
     <Text accessibilityRole="header" style={s.title}>Your expenses, in one place.</Text>
     <Text style={s.body}>Sign in to keep your expenses in your account and access them across devices.</Text>
-    <Pressable accessibilityRole="button" disabled={busy || account.loading} onPress={() => { setBusy(true); void account.signIn().finally(() => setBusy(false)); }} style={({ pressed }) => [s.button, pressed && { opacity: 0.8 }]}><Text style={s.buttonText}>{account.loading ? 'Opening your account…' : busy ? 'Signing in…' : 'Sign in with Google'}</Text></Pressable>
+    {Platform.OS === 'web' && googleWebAvailable()
+      ? <GoogleWebButton disabled={busy || account.loading} onError={account.setError} onToken={(token, nonce) => { setBusy(true); return account.signInWithGoogleToken(token, nonce).finally(() => setBusy(false)); }} />
+      : <Pressable accessibilityRole="button" disabled={busy || account.loading} onPress={() => { setBusy(true); void account.signIn().finally(() => setBusy(false)); }} style={({ pressed }) => [s.button, pressed && { opacity: 0.8 }]}><Text style={s.buttonText}>{account.loading ? 'Opening your account…' : busy ? 'Signing in…' : 'Sign in with Google'}</Text></Pressable>}
+    {Platform.OS === 'web' && googleWebAvailable() && (busy || account.loading) && <Text style={s.body}>{account.loading ? 'Opening your account…' : 'Signing in…'}</Text>}
     <Text style={s.body}>This identifies you. Gmail access is optional and can be enabled separately after sign-in.</Text>
     {!!account.error && <Text accessibilityRole="alert" style={s.error}>{account.error}</Text>}
   </View></View>;
